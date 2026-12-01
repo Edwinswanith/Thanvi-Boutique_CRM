@@ -6,6 +6,7 @@ import { ContentEditorHome } from "@/components/admin/catalog/ContentEditorHome"
 import { DashboardActivityPanel } from "@/components/admin/dashboard/DashboardActivityPanel";
 import { GodownHome } from "@/components/admin/godown/GodownHome";
 import { HeadHome } from "@/components/admin/head/HeadHome";
+import { SetupHome } from "@/components/admin/setup/SetupHome";
 import { ReceivingHome } from "@/components/admin/receiving/ReceivingHome";
 import { SalesHome } from "@/components/admin/sales/SalesHome";
 import { VendorHome } from "@/components/admin/vendor/VendorHome";
@@ -21,6 +22,7 @@ import { getHeadHome } from "@/server/services/headHome";
 import { getOwnerMoney } from "@/server/services/ownerHome";
 import { getReceivingHome } from "@/server/services/receivingHome";
 import { getSalesHome } from "@/server/services/salesHome";
+import { getSetupHome } from "@/server/services/setupHome";
 import { myLocations, type LocationOption } from "@/server/services/myLocations";
 import { payablesSummary } from "@/server/services/payables";
 import { pendingCountReviews } from "@/server/services/stockCounts";
@@ -71,14 +73,9 @@ function greetingNow() {
   return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 }
 
-function SetupDesk({ actor }: { actor: Actor }) {
+async function SetupDesk({ actor }: { actor: Actor }) {
   const tabs = adminWorkspaces(actor, []).find((workspace) => workspace.label === "Settings")?.tabs ?? [];
-  return (
-    <>
-      <PageHeader title="Configuration desk" description="Set up locations, staff accounts and numbering." />
-      {tabs.length > 0 && <ActionPanel primary={tabs[0]} secondary={tabs.slice(1)} />}
-    </>
-  );
+  return <SetupHome data={await getSetupHome(actor)} tabs={tabs} />;
 }
 
 export default async function AdminHome({ searchParams }: { searchParams: Promise<{ location?: string }> }) {

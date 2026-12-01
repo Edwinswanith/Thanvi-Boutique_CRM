@@ -73,7 +73,7 @@ export async function describeWebReceipt(transfer: TransferView): Promise<Transf
   };
 }
 
-async function hasWebReceiver(locationId: string) {
+export async function hasWebReceiver(locationId: string) {
   const roles = await Role.find({ isSystem: { $ne: true } }).select("slug builtIn permissions isSystem confidential allLocations").lean();
   const eligible = roles.filter((role) =>
     hasPermission(role, "transfers.view") && RECEIVING_PERMISSIONS.some((grant) => hasPermission(role, grant)));
