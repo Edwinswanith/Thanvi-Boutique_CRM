@@ -267,8 +267,8 @@ test("Code 39 punctuation survives lookup, dispatch and scoped WEB receiving", a
   try {
     await signIn(head, "head");
     await head.goto(dashboard);
-    const tasks = head.getByRole("region", { name: "Transfers to act on" });
-    const monitor = tasks.getByRole("link", { name: new RegExp(ref + ".*View incoming transfer", "i") });
+    const tasks = head.getByRole("region", { name: "Incoming stock" });
+    const monitor = tasks.getByRole("link").filter({ hasText: ref }).filter({ hasText: "View incoming transfer" });
     await expect(monitor).toContainText("Code 39 scanner label");
     await expect(monitor).toContainText("1 piece awaiting receipt");
     await expect(monitor).toContainText(/in transit/i);
@@ -283,7 +283,7 @@ test("Code 39 punctuation survives lookup, dispatch and scoped WEB receiving", a
     const updated = await write<Role>("/api/roles/" + headRole.id, { permissions: [...headRole.permissions, "transfers.receive_web"] }, "PATCH");
     expect(updated).toMatchObject({ allLocations: true, permissions: [...headRole.permissions, "transfers.receive_web"] });
     await head.goto(dashboard);
-    const receiveTask = tasks.getByRole("link", { name: new RegExp(ref + ".*Receive transfer", "i") });
+    const receiveTask = tasks.getByRole("link").filter({ hasText: ref }).filter({ hasText: "Receive transfer" });
     await expect(receiveTask).toHaveAttribute("href", detail);
     await expect(receiveTask).toContainText("1 piece awaiting receipt");
     await receiveTask.click();
@@ -298,7 +298,7 @@ test("Code 39 punctuation survives lookup, dispatch and scoped WEB receiving", a
     await expect(head.getByRole("progressbar", { name: "Transfer progress" })).toHaveAttribute("aria-valuetext", "All 3 completed");
     expect((await item(code)).item).toMatchObject({ status: "available", location: { code: "WEB" } });
     await head.goto(dashboard);
-    await expect(tasks.getByRole("link", { name: new RegExp(ref) })).toHaveCount(0);
+    await expect(tasks.getByRole("link").filter({ hasText: ref })).toHaveCount(0);
     await head.goto(incoming);
     await expect(head.getByRole("link", { name: new RegExp(ref) })).toHaveCount(0);
   } finally {
@@ -321,29 +321,29 @@ test("an open WEB dashboard refreshes incoming stock on dispatch and each receip
     await signIn(head, "head");
     await head.goto("/admin?location=" + destination);
     await head.bringToFront();
-    const metric = (label: string) => head.getByText(label, { exact: true }).locator("..").locator("dd");
-    const incoming = metric("Incoming pieces");
-    const available = metric("Available pieces");
-    const baseline = { incoming: Number(await incoming.textContent()), available: Number(await available.textContent()) };
-    const task = head.getByRole("region", { name: "Transfers to act on" }).getByRole("link", { name: new RegExp(ref) });
+    const tile = head.getByTestId("hd-tile-WEB");
+    const baseline = { incoming: Number(await tile.getAttribute("data-incoming")), available: Number(await tile.getAttribute("data-available")) };
+    const incoming = { toHaveText: (value: string, options?: { timeout: number }) => expect(tile).toHaveAttribute("data-incoming", value, options) };
+    const available = { toHaveText: (value: string) => expect(tile).toHaveAttribute("data-available", value) };
+    const task = head.getByRole("region", { name: "Incoming stock" }).getByRole("link").filter({ hasText: ref });
     const refreshOnFocus = () => head.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(task).toHaveCount(0);
 
     await write("/api/transfers/" + id + "/dispatch", { codes });
-    await expect(incoming).toHaveText(String(baseline.incoming + 2), { timeout: 20_000 });
-    await expect(available).toHaveText(String(baseline.available));
+    await incoming.toHaveText(String(baseline.incoming + 2), { timeout: 20_000 });
+    await available.toHaveText(String(baseline.available));
     await expect(task).toContainText("2 pieces awaiting receipt");
 
     await write("/api/transfers/" + id + "/receive", { codes: [codes[0]] });
     await refreshOnFocus();
-    await expect(incoming).toHaveText(String(baseline.incoming + 1));
-    await expect(available).toHaveText(String(baseline.available + 1));
+    await incoming.toHaveText(String(baseline.incoming + 1));
+    await available.toHaveText(String(baseline.available + 1));
     await expect(task).toContainText("1 piece awaiting receipt");
 
     await write("/api/transfers/" + id + "/receive", { codes: [codes[1]] });
     await refreshOnFocus();
-    await expect(incoming).toHaveText(String(baseline.incoming));
-    await expect(available).toHaveText(String(baseline.available + 2));
+    await incoming.toHaveText(String(baseline.incoming));
+    await available.toHaveText(String(baseline.available + 2));
     await expect(task).toHaveCount(0);
   } finally {
     await head.close();

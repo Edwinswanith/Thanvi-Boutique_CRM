@@ -33,7 +33,7 @@ function taskLabel(transfer: TransferView) {
   if (transfer.status !== "received") return taskTypes.find((task) => task.status === transfer.status)!.label;
   return discrepancyProgress(transfer).stage === "resolution_pending" ? "Resolve missing pieces" : "Review discrepancy";
 }
-const awaitingReceipt: QueryFilter<TransferDoc> = { status: "in_transit", items: { $elemMatch: { received: { $ne: true } } } };
+export const awaitingReceipt: QueryFilter<TransferDoc> = { status: "in_transit", items: { $elemMatch: { received: { $ne: true } } } };
 const recentFirst = { createdAt: -1, _id: -1 } as const;
 
 export interface TransferTaskRow {

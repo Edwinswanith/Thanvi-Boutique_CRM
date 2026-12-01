@@ -12,14 +12,14 @@ async function signIn(page: Page, role: User) {
   await expect(page).toHaveURL(/\/admin$/);
 }
 
-const roles: { user: User; home: string; menu: string[]; allowed: string; denied: string }[] = [
+const roles: { user: User; home: string | RegExp; menu: string[]; allowed: string; denied: string }[] = [
   { user: "owner", home: "Business overview", menu: ["Home", "Inventory", "Sales", "Reports", "Settings"], allowed: "/admin/settings/users", denied: "" },
   { user: "superAdmin", home: "Configuration desk", menu: ["Home", "Settings"], allowed: "/admin/settings/stores", denied: "/admin/inventory" },
   { user: "head", home: "Operations overview", menu: ["Home", "Inventory", "Sales", "Reports"], allowed: "/admin/reports", denied: "/admin/settings/users" },
   { user: "manager", home: "Shop desk", menu: ["Home", "Inventory", "Sales", "Reports"], allowed: "/admin/transfers", denied: "/admin/orders" },
   { user: "salesperson", home: "Sales counter", menu: ["Home", "Inventory", "Sales"], allowed: "/admin/billing/invoices", denied: "/admin/reports" },
-  { user: "godownReceiving", home: "Godown receiving", menu: ["Home", "Inventory"], allowed: "/admin/inventory/receive", denied: "/admin/inventory/vendors" },
-  { user: "godownDistribution", home: "Godown distribution", menu: ["Home", "Inventory"], allowed: "/admin/transfers?queue=incoming", denied: "/admin/inventory/receive" },
+  { user: "godownReceiving", home: /^Good (morning|afternoon|evening)$/, menu: ["Home", "Inventory"], allowed: "/admin/inventory/receive", denied: "/admin/inventory/vendors" },
+  { user: "godownDistribution", home: /^Good (morning|afternoon|evening)$/, menu: ["Home", "Inventory"], allowed: "/admin/transfers?queue=incoming", denied: "/admin/inventory/receive" },
   { user: "editor", home: "Website catalog", menu: ["Home", "Catalog"], allowed: "/admin/catalog", denied: "/admin/inventory/products" },
   { user: "vendor", home: "Vendor dashboard", menu: ["Home", "Deliveries", "Payments", "My profile"], allowed: "/admin/vendor/deliveries", denied: "/admin/inventory/vendors" },
 ];
@@ -379,8 +379,8 @@ test("a one-product direct plan keeps its quantities after refresh and sign-in",
     const rowName = new RegExp(transfer.ref);
 
     await godown.goto("/admin");
-    const task = godown.getByRole("region", { name: "Transfers to act on" }).getByRole("link", { name: rowName });
-    await expect(task.getByText("Ready to dispatch", { exact: true })).toBeVisible();
+    const task = godown.getByRole("region", { name: "Send stock out" }).getByRole("link").filter({ hasText: rowName });
+    await expect(task.getByText("Ready to send", { exact: true })).toBeVisible();
     await godown.goto("/admin/transfers");
     const openRow = godown.getByRole("region", { name: "Open transfers" }).getByRole("link", { name: rowName });
     await expect(openRow.getByText("Ready to dispatch", { exact: true })).toBeVisible();
@@ -693,9 +693,9 @@ test("the shop request and direct transfer both reach Shop 1 through the right r
     await expect(distribution.getByText("All pieces received successfully. Stock was added to Godown 2.")).toBeVisible();
 
     await signIn(head, "head");
-    await head.getByLabel("Work location").selectOption({ label: "Shop 1" });
-    await head.getByRole("button", { name: "Apply", exact: true }).click();
+    await head.getByTestId("hd-tile-SH1").click();
     await expect(head).toHaveURL(/location=/);
+    await expect(head.getByRole("heading", { name: "Focused on Shop 1" })).toBeVisible();
 
     await signIn(manager, "manager");
     await manager.getByRole("link", { name: "Request stock", exact: true }).click();
@@ -716,10 +716,11 @@ test("the shop request and direct transfer both reach Shop 1 through the right r
     // Refresh the mounted task panel as it would on returning to this tab.
     await head.bringToFront();
     await head.evaluate(() => window.dispatchEvent(new Event("focus")));
-    const tasks = head.getByRole("region", { name: "Transfers to act on" });
-    const approval = tasks.getByRole("link", { name: new RegExp(ref) });
+    const tasks = head.getByRole("region", { name: "Approve shop requests" });
+    const approval = tasks.getByRole("link").filter({ hasText: ref });
     await expect(approval).toBeVisible();
-    await expect(tasks.getByRole("link", { name: /View all/ })).toBeVisible();
+    await expect(approval).toContainText("Review request");
+    await expect(tasks.getByRole("link", { name: /See all/ })).toBeVisible();
     await approval.click();
     await expect(head).toHaveURL(transferUrl);
     await expect(head.getByText("requested", { exact: true })).toBeVisible();
@@ -745,7 +746,7 @@ test("the shop request and direct transfer both reach Shop 1 through the right r
     expect((await head.request.get(transferApi + "/pieces")).status()).toBe(403);
     expect((await godown.request.get(transferApi + "/pieces")).status()).toBe(403);
     await head.goto("/admin");
-    await expect(head.getByRole("region", { name: "Transfers to act on" }).getByRole("link", { name: new RegExp(ref) })).toHaveCount(0);
+    await expect(head.getByRole("region", { name: "Approve shop requests" }).getByRole("link").filter({ hasText: ref })).toHaveCount(0);
 
     await distribution.goto(transferUrl);
     const send = distribution.getByRole("button", { name: /^Send \d+ pieces? to Shop 1$/ });

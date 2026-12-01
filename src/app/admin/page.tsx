@@ -4,6 +4,9 @@ import { adminWorkspaces } from "@/components/admin/nav";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ContentEditorHome } from "@/components/admin/catalog/ContentEditorHome";
 import { DashboardActivityPanel } from "@/components/admin/dashboard/DashboardActivityPanel";
+import { GodownHome } from "@/components/admin/godown/GodownHome";
+import { HeadHome } from "@/components/admin/head/HeadHome";
+import { ReceivingHome } from "@/components/admin/receiving/ReceivingHome";
 import { VendorHome } from "@/components/admin/vendor/VendorHome";
 import { formatINR } from "@/lib/money";
 import { isOwnerAdmin } from "@/lib/rbac/permissions";
@@ -12,7 +15,10 @@ import { pageActor } from "@/server/page";
 import { dashboardSales } from "@/server/services/analytics";
 import { getCatalogWorkspace } from "@/server/services/catalog";
 import { getDashboardActivity } from "@/server/services/dashboardActivity";
-import { myLocations } from "@/server/services/myLocations";
+import { getGodownHome } from "@/server/services/godownHome";
+import { getHeadHome } from "@/server/services/headHome";
+import { getReceivingHome } from "@/server/services/receivingHome";
+import { myLocations, type LocationOption } from "@/server/services/myLocations";
 import { payablesSummary } from "@/server/services/payables";
 import { pendingCountReviews } from "@/server/services/stockCounts";
 
@@ -37,6 +43,29 @@ function ActionPanel({ primary, secondary }: { primary: ActionLink; secondary: A
       ))}
     </section>
   );
+}
+
+function ScopeBar({ actor, scopeLabel, locations, selected }: { actor: Actor; scopeLabel: string; locations: LocationOption[]; selected?: LocationOption }) {
+  return (
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 text-sm text-ink-soft">
+      <p><span className="font-semibold text-ink">{actor.role.name}</span> · {scopeLabel}</p>
+      {locations.length > 1 && actor.role.slug !== "content-editor" && (
+        <form action="/admin" className="flex items-center gap-2">
+          <select aria-label="Work location" name="location" className="field" defaultValue={selected?.id ?? ""}>
+            <option value="">All assigned locations</option>
+            {locations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
+          </select>
+          <button className="btn btn-ghost">Apply</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+/** Greeting by the hour in India, where the godowns are. */
+function greetingNow() {
+  const hour = Number(new Intl.DateTimeFormat("en-IN", { hour: "numeric", hourCycle: "h23", timeZone: "Asia/Kolkata" }).format(new Date()));
+  return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 }
 
 function SetupDesk({ actor }: { actor: Actor }) {
@@ -69,6 +98,46 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
   const profile = desks[actor.role.slug as keyof typeof desks] ?? (actor.role.slug === "godown-staff"
     ? { title: receiving ? "Godown receiving" : "Godown distribution", description: receiving ? "Receive vendor stock, print labels and send pieces to the next location." : "Scan incoming pieces, then send stock to shops or WEB." }
     : { title: "Home", description: "Open a workspace to start your assigned work." });
+
+  if (actor.role.slug === "manager-head" && can(actor, "dashboard.view")) {
+    return <HeadHome initial={await getHeadHome(actor, selected?.id)} roleName={actor.role.name} />;
+  }
+
+  if (actor.role.slug === "godown-staff" && receiving) {
+    const home = await getReceivingHome(actor, selected?.id);
+    return (
+      <>
+        {locations.length > 1 && <ScopeBar actor={actor} scopeLabel={scopeLabel} locations={locations} selected={selected} />}
+        <ReceivingHome initial={home} locationId={selected?.id} greeting={greetingNow()} roleName={actor.role.name} links={{
+          receive: linkAt("/admin/inventory/receive"),
+          inventory: linkAt("/admin/inventory"),
+          storage: linkAt("/admin/inventory/storage"),
+          incoming: linkAt("/admin/transfers?queue=incoming"),
+          sent: linkAt("/admin/transfers?queue=open"),
+          send: has("/admin/transfers") && locations.length > 0 && can(actor, "transfers.direct") ? linkAt("/admin/transfers?mode=direct") : undefined,
+          count: has("/admin/inventory/counts") && can(actor, "counts.create") ? linkAt("/admin/inventory/counts") : undefined,
+          location: selected?.id,
+        }} />
+      </>
+    );
+  }
+
+  if (actor.role.slug === "godown-staff" && !receiving && has("/admin/transfers")) {
+    const home = await getGodownHome(actor, selected?.id);
+    return (
+      <>
+        {locations.length > 1 && <ScopeBar actor={actor} scopeLabel={scopeLabel} locations={locations} selected={selected} />}
+        <GodownHome initial={home} locationId={selected?.id} greeting={greetingNow()} roleName={actor.role.name} links={{
+          incoming: linkAt("/admin/transfers?queue=incoming"),
+          tasks: linkAt("/admin/transfers?queue=tasks"),
+          inventory: linkAt("/admin/inventory"),
+          send: locations.length > 0 && can(actor, "transfers.direct") ? linkAt("/admin/transfers?mode=direct") : undefined,
+          count: has("/admin/inventory/counts") && can(actor, "counts.create") ? linkAt("/admin/inventory/counts") : undefined,
+          location: selected?.id,
+        }} />
+      </>
+    );
+  }
 
   const [activity, sales, payables, countReviews] = await Promise.all([
     getDashboardActivity(actor, selected?.id),
@@ -108,18 +177,7 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
   return (
     <>
       <PageHeader title={profile.title} description={profile.description} />
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 text-sm text-ink-soft">
-        <p><span className="font-semibold text-ink">{actor.role.name}</span> · {scopeLabel}</p>
-        {locations.length > 1 && actor.role.slug !== "content-editor" && (
-          <form action="/admin" className="flex items-center gap-2">
-            <select aria-label="Work location" name="location" className="field" defaultValue={selected?.id ?? ""}>
-              <option value="">All assigned locations</option>
-              {locations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
-            </select>
-            <button className="btn btn-ghost">Apply</button>
-          </form>
-        )}
-      </div>
+      <ScopeBar actor={actor} scopeLabel={scopeLabel} locations={locations} selected={selected} />
       {actions.length > 0 && <ActionPanel primary={actions[0]} secondary={actions.slice(1)} />}
       <DashboardActivityPanel initial={activity} locationId={selected?.id} salesMetrics={salesMetrics}>
         {countReviews.length > 0 && (
