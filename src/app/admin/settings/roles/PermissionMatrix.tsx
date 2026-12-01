@@ -1,6 +1,6 @@
 "use client";
 
-import { ACTIONS, DATA_MODULES, SYSTEM_MODULES, type Action } from "@/lib/rbac/permissions";
+import { ACTIONS, DATA_MODULES, SYSTEM_MODULES, TRANSFER_ACTIONS, type Action } from "@/lib/rbac/permissions";
 
 interface Props {
   isSystem: boolean;
@@ -11,7 +11,8 @@ interface Props {
 }
 
 export function PermissionMatrix({ isSystem, includeSetup, value, disabled, onChange }: Props) {
-  const modules = Object.entries(includeSetup ? { ...DATA_MODULES, ...SYSTEM_MODULES } : isSystem ? SYSTEM_MODULES : DATA_MODULES);
+  const modules = Object.entries(includeSetup ? { ...DATA_MODULES, ...SYSTEM_MODULES } : isSystem ? SYSTEM_MODULES : DATA_MODULES)
+    .filter(([module]) => module !== "transfers");
 
   const toggle = (perm: string) => {
     const next = new Set(value);
@@ -81,6 +82,20 @@ export function PermissionMatrix({ isSystem, includeSetup, value, disabled, onCh
           ))}
         </tbody>
       </table>
+      {!isSystem && (
+        <fieldset className="mt-5 border-t border-line-strong pt-3">
+          <legend className="label pr-3">Stock requests & transfers</legend>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {Object.entries(TRANSFER_ACTIONS).map(([action, label]) => {
+              const permission = `transfers.${action}`;
+              return <label key={action} className="flex items-center gap-2">
+                <input type="checkbox" className="accent-[var(--ink)]" checked={value.has(permission)} disabled={disabled} onChange={() => toggle(permission)} />
+                {label}
+              </label>;
+            })}
+          </div>
+        </fieldset>
+      )}
     </div>
   );
 }

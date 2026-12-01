@@ -30,10 +30,10 @@ Status as of 2026-11-19: Phases 0–1 done, Phase 2 billing framework done. Item
 - Move photos from MongoDB GridFS to S3 or Cloudflare R2 with image resizing once volume grows.
 
 ## Storefront (Phase 3) — next build items
-Done: web listings + Online catalog editor (photos, copy, SEO, publish), Content Editor role, public storefront on published listings, bag drawer, gallery/zoom, schema.org product data. Content flow: [CONTENT_GUIDE.md](CONTENT_GUIDE.md).
+Done: web listings + Online catalog editor (photos, copy, SEO, publish), Content Editor role, public storefront on published listings, MongoDB-backed guest bag, gallery/zoom, schema.org product data. Content flow: [CONTENT_GUIDE.md](CONTENT_GUIDE.md).
 - **Remove demo content before go-live:** `npm run seed:demo -- --remove`, then write real copy for real products.
 - Show **web stock**: count pieces allocated to the `WEB` location, show "Sold out" or "Only in store", and block adding sold-out pieces.
-- Server-side cart with item reservation (`available → reserved`) and expiry, Razorpay checkout, and the webhook closing the order.
+- Stock reservation with expiry for live payments, Razorpay checkout, and the webhook closing the order.
 - Customer accounts and addresses, order tracking, the exchange flow (their policy is exchange only), and shipping rates.
 - Editable collections (today the 11 fabric collections are fixed in code), plus home-page banners/hero picks managed from the admin.
 - Image pipeline: move photos from GridFS to S3/R2 with resized variants once volume grows; add alt-text per photo.

@@ -34,14 +34,20 @@ export const locationCreateSchema = z.object({
 });
 export const locationUpdateSchema = locationCreateSchema.partial().extend({ active: z.boolean().optional() });
 
-export const roleCreateSchema = z.object({
+const roleFields = z.object({
   name: z.string().trim().min(2).max(60),
-  description: z.string().trim().max(300).default(""),
-  permissions: z.array(z.string()).max(500).default([]),
-  confidential: z.boolean().default(false),
-  allLocations: z.boolean().default(false),
+  description: z.string().trim().max(300),
+  permissions: z.array(z.string()).max(500),
+  confidential: z.boolean(),
+  allLocations: z.boolean(),
 });
-export const roleUpdateSchema = roleCreateSchema.partial();
+export const roleCreateSchema = roleFields.extend({
+  description: roleFields.shape.description.default(""),
+  permissions: roleFields.shape.permissions.default([]),
+  confidential: roleFields.shape.confidential.default(false),
+  allLocations: roleFields.shape.allLocations.default(false),
+});
+export const roleUpdateSchema = roleFields.partial();
 
 const password = z
   .string()
@@ -50,18 +56,20 @@ const password = z
   .regex(/[A-Za-z]/, "Password needs a letter")
   .regex(/[0-9]/, "Password needs a number");
 
-export const userCreateSchema = z.object({
+const userFields = z.object({
   name: z.string().trim().min(2).max(80),
   email: z.email().trim().toLowerCase(),
-  phone: z.string().trim().max(20).default(""),
+  phone: z.string().trim().max(20),
   password,
   roleId: objectId,
-  locationIds: z.array(objectId).max(100).default([]),
+  locationIds: z.array(objectId).max(100),
+  vendorId: objectId.nullable().optional(),
 });
-export const userUpdateSchema = userCreateSchema
-  .omit({ password: true })
-  .partial()
-  .extend({ password: password.optional(), active: z.boolean().optional() });
+export const userCreateSchema = userFields.extend({
+  phone: userFields.shape.phone.default(""),
+  locationIds: userFields.shape.locationIds.default([]),
+});
+export const userUpdateSchema = userFields.partial().extend({ active: z.boolean().optional() });
 
 export const numberSeriesUpdateSchema = z.object({
   prefix: upperCode(10),

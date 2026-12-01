@@ -18,7 +18,7 @@ const COLUMNS = [
   ["missing", "Missing"],
 ] as const;
 
-export default async function InventoryPage({ searchParams }: { searchParams: Promise<{ location?: string }> }) {
+export default async function InventoryPage({ searchParams }: { searchParams: Promise<{ location?: string; q?: string }> }) {
   const { actor, allowed } = await pageActor("inventory.view");
   if (!allowed) return <Forbidden />;
   const [allRows, params] = await Promise.all([stockSummary(actor), searchParams]);
@@ -28,11 +28,11 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
 
   return (
     <>
-      <PageHeader title="Stock" description="Find a piece by barcode and check stock at your locations." />
+      <PageHeader title="Stock" description="Find products, locate individual pieces and check stock at your locations." />
 
-      <section className="panel rise rise-1 mb-8 p-6">
-        <p className="display mb-3 text-xl">Where is this piece?</p>
-        <ScanLookup />
+      <section id="find" aria-labelledby="find-heading" className="panel rise rise-1 mb-8 p-6">
+        <h2 id="find-heading" className="display mb-3 text-xl">Find product or piece</h2>
+        <ScanLookup initialQuery={(params.q ?? "").slice(0, 80)} />
       </section>
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">

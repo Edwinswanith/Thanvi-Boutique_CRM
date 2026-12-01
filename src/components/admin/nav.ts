@@ -14,6 +14,14 @@ export interface Workspace {
 }
 
 export function adminWorkspaces(actor: Actor, locations: readonly LocationOption[]): Workspace[] {
+  if (actor.role.slug === "vendor") {
+    return [
+      { label: "Home", href: "/admin" },
+      { label: "Deliveries", href: "/admin/vendor/deliveries" },
+      { label: "Payments", href: "/admin/vendor/payments" },
+      { label: "My profile", href: "/admin/vendor/profile" },
+    ].map((tab) => ({ label: tab.label, tabs: [tab] }));
+  }
   const can = hasPermission.bind(null, actor.role);
   const atShop = locations.some((location) => location.type === "store");
   const atWeb = locations.some((location) => location.type === "online");

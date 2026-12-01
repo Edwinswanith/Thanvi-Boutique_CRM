@@ -13,7 +13,8 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "seed": "tsx --env-file=.env.local --tsconfig tsconfig.json scripts/seed.ts",
-    "seed:demo": "tsx --env-file=.env.local --tsconfig tsconfig.json scripts/seed-demo-catalog.ts"
+    "seed:demo": "tsx --env-file=.env.local --tsconfig tsconfig.json scripts/seed-demo-catalog.ts",
+    "seed:full": "tsx --env-file=.env.local --tsconfig tsconfig.json scripts/seed-full-demo.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -23,6 +24,7 @@
     "next": "15.5.29",
     "react": "19.1.0",
     "react-dom": "19.1.0",
+    "sharp": "0.35.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -49,6 +49,7 @@ function NavLinks({ collections }: { collections: CollectionKey[] }) {
 }
 
 export function ShopHeader({ collections }: { collections: CollectionKey[] }) {
+  const { error, refresh, ready } = useCart();
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 40);
@@ -72,6 +73,12 @@ export function ShopHeader({ collections }: { collections: CollectionKey[] }) {
         </Suspense>
       </div>
       <div className="zari h-1" aria-hidden />
+      {error && (
+        <div className="flex flex-wrap items-center justify-center gap-x-4 border-b border-madder/25 bg-paper px-4 py-2 text-sm text-madder">
+          <p role="alert">{error}</p>
+          {!ready && <button type="button" className="underline" onClick={() => void refresh()}>Retry loading your bag</button>}
+        </div>
+      )}
     </header>
   );
 }

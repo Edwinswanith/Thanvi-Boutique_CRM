@@ -1,12 +1,20 @@
 import { z } from "zod";
 
-/**
- * Pure, immutable bag operations. Each line keeps a snapshot (title, price, photo)
- * so the bag renders instantly; the bag page refreshes it from the live catalog.
- * Phase 3 checkout must recompute prices server-side — never trust these.
- */
-
 export const MAX_QTY = 5;
+export const MAX_CART_LINES = 50;
+export const CART_COOKIE = "tb_cart";
+export const cartIdSchema = z.uuidv4();
+
+const slug = z.string().regex(/^[a-z0-9-]{1,80}$/);
+
+export const cartActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("refresh") }),
+  z.object({ action: z.literal("add"), slug, onlyIfMissing: z.boolean().optional() }),
+  z.object({ action: z.literal("changeQuantity"), slug, delta: z.union([z.literal(-1), z.literal(1)]) }),
+  z.object({ action: z.literal("remove"), slug }),
+]);
+
+export type CartAction = z.infer<typeof cartActionSchema>;
 
 export interface CartItem {
   slug: string;
@@ -21,6 +29,13 @@ export interface CartItem {
 
 export interface CartLine extends CartItem {
   qty: number;
+}
+
+export type CartSelection = Pick<CartLine, "slug" | "title" | "qty">;
+
+export interface CartSnapshot {
+  lines: CartLine[];
+  removed: string[];
 }
 
 export function quantityLimit(item: CartItem): number {
@@ -58,41 +73,13 @@ export function cartSubtotal(lines: readonly CartLine[]): number {
 }
 
 /** Applies live data; returns titles of pieces that are no longer on the website. */
-export function refreshLines(lines: readonly CartLine[], live: readonly CartItem[]): { lines: CartLine[]; removed: string[] } {
+export function refreshLines(lines: readonly CartSelection[], live: readonly CartItem[]): CartSnapshot {
   const bySlug = new Map(live.map((p) => [p.slug, p]));
   return {
     lines: lines.flatMap((l) => {
       const fresh = bySlug.get(l.slug);
-      return fresh && quantityLimit(fresh) > 0 ? [{ ...l, ...fresh, qty: clamp(l.qty, fresh) }] : [];
+      return fresh && quantityLimit(fresh) > 0 ? [{ ...fresh, qty: clamp(l.qty, fresh) }] : [];
     }),
     removed: lines.filter((l) => !bySlug.has(l.slug) || bySlug.get(l.slug)?.availableQuantity === 0).map((l) => l.title),
   };
-}
-
-const storedLine = z.object({
-  slug: z.string().min(1).max(120),
-  title: z.string().max(200),
-  price: z.number().int().nonnegative(),
-  availableQuantity: z.number().int().nonnegative().optional(),
-  image: z.string().max(300),
-  colour: z.string().max(100),
-  collection: z.string().max(100),
-  qty: z.number().int().positive(),
-});
-
-/** Reads a bag from untrusted storage; drops anything malformed. */
-export function parseCart(raw: string | null): CartLine[] {
-  if (!raw) return [];
-  try {
-    const data: unknown = JSON.parse(raw);
-    if (!Array.isArray(data)) return [];
-    return data.flatMap((entry) => {
-      const parsed = storedLine.safeParse(entry);
-      if (!parsed.success) return [];
-      const qty = clamp(parsed.data.qty, parsed.data);
-      return qty > 0 ? [{ ...parsed.data, qty }] : [];
-    });
-  } catch {
-    return [];
-  }
 }

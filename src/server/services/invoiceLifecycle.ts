@@ -31,27 +31,49 @@ export interface InvoiceRow {
 }
 
 function invoiceScope(actor: Actor) {
-  return { ...locationFilter(actor), ...(actor.role.slug === "salesperson" ? { salespersonId: actor.id } : {}) };
+  return { ...locationFilter(actor), ...(actor.role.slug === "salesperson" ? { salespersonId: new Types.ObjectId(actor.id) } : {}) };
 }
 
-export async function listInvoices(actor: Actor, opts: { status?: InvoiceStatus; q?: string } = {}): Promise<InvoiceRow[]> {
+const INVOICE_PAGE_SIZE = 25;
+type InvoiceFilters = { status?: InvoiceStatus; q?: string; page?: string | number };
+type ProjectedInvoice = Omit<InvoiceRow, "id" | "createdAt" | "store"> & { _id: Types.ObjectId; createdAt: Date; locationId: Types.ObjectId };
+
+export async function listInvoicePage(actor: Actor, opts: InvoiceFilters = {}) {
   const filter: Record<string, unknown> = invoiceScope(actor);
   if (opts.status) filter.status = opts.status;
-  if (opts.q?.trim()) filter.$or = [{ number: opts.q.trim().toUpperCase() }, { "customer.phone": opts.q.trim() }];
-  const docs = await Invoice.find(filter).sort({ createdAt: -1 }).limit(300).lean();
-  const locs = new Map((await Location.find({}, { code: 1 }).lean()).map((l) => [String(l._id), l.code]));
-  return docs.map((d) => ({
-    id: String(d._id),
-    number: d.number,
-    createdAt: new Date(d.createdAt as Date).toISOString(),
-    status: d.status,
-    channel: d.channel,
-    store: locs.get(String(d.locationId)) ?? "?",
-    customer: d.customer?.name || d.customer?.phone || "Walk-in",
-    pieces: d.lines.length,
-    grandTotal: d.totals?.grandTotal ?? 0,
-    modes: d.payments.map((p) => p.mode),
+  const q = typeof opts.q === "string" ? opts.q.trim() : "";
+  if (q) filter.$or = [{ number: q.toUpperCase() }, { "customer.phone": q }];
+  const requested = Number(opts.page);
+  const page = Number.isSafeInteger(requested) && requested > 0 && requested <= 1_000_000 ? requested : 1;
+  const [docs, total, locations] = await Promise.all([
+    Invoice.aggregate<ProjectedInvoice>([
+      { $match: filter },
+      { $sort: { createdAt: -1, _id: -1 } },
+      { $skip: (page - 1) * INVOICE_PAGE_SIZE },
+      { $limit: INVOICE_PAGE_SIZE },
+      { $project: {
+        number: 1, createdAt: 1, status: 1, channel: 1, locationId: 1,
+        customer: { $switch: { branches: [
+          { case: { $ne: [{ $ifNull: ["$customer.name", ""] }, ""] }, then: "$customer.name" },
+          { case: { $ne: [{ $ifNull: ["$customer.phone", ""] }, ""] }, then: "$customer.phone" },
+        ], default: "Walk-in" } },
+        pieces: { $size: { $ifNull: ["$lines", []] } },
+        grandTotal: { $ifNull: ["$totals.grandTotal", 0] },
+        modes: { $ifNull: ["$payments.mode", []] },
+      } },
+    ]),
+    Invoice.countDocuments(filter),
+    Location.find({}, { code: 1 }).lean(),
+  ]);
+  const locs = new Map(locations.map((l) => [String(l._id), l.code]));
+  const rows: InvoiceRow[] = docs.map(({ _id, createdAt, locationId, ...row }) => ({
+    ...row, id: String(_id), createdAt: createdAt.toISOString(), store: locs.get(String(locationId)) ?? "?",
   }));
+  return { rows, total, page, limit: INVOICE_PAGE_SIZE };
+}
+
+export async function listInvoices(actor: Actor, opts: InvoiceFilters = {}): Promise<InvoiceRow[]> {
+  return (await listInvoicePage(actor, opts)).rows;
 }
 
 export async function getInvoice(actor: Actor, id: string) {
@@ -81,31 +103,35 @@ export async function cancelInvoice(actor: Actor, id: string, reason: string): P
 
 /**
  * Called only from the signature-verified Razorpay webhook. Idempotent: a repeated
- * delivery of the same payment id is a no-op. Reserved items become sold; invoice closes.
+ * delivery of the same payment id is a no-op. A payment applies only to an open invoice.
  */
-export async function applyRazorpayPayment(event: PaidEvent): Promise<"applied" | "duplicate" | "unknown"> {
+export async function applyRazorpayPayment(event: PaidEvent): Promise<"applied" | "duplicate" | "unknown" | "ignored"> {
   const inv = await Invoice.findOne({ "razorpay.linkId": event.linkId }).lean();
   if (!inv) return "unknown";
   if (inv.payments.some((p) => p.reference === event.paymentId)) return "duplicate";
+  if (inv.status !== "open") return "ignored";
   if (event.amountPaise < (inv.totals?.grandTotal ?? 0)) throw new AppError("Paid amount is less than the invoice total", 409);
   const session = await mongoose.startSession();
   try {
-    await session.withTransaction(async () => {
+    return await session.withTransaction(async () => {
       const res = await Invoice.updateOne(
         { _id: inv._id, status: "open", "payments.reference": { $ne: event.paymentId } },
         { $set: { status: "closed" }, $push: { payments: { mode: "razorpay", amount: event.amountPaise, reference: event.paymentId, status: "captured" } } },
         { session },
       );
-      if (res.matchedCount === 0) return;
+      if (res.matchedCount === 0) {
+        const captured = await Invoice.exists({ _id: inv._id, "payments.reference": event.paymentId }).session(session);
+        return captured ? "duplicate" : "ignored";
+      }
       for (const line of inv.lines) {
         await transitionItem(WEBHOOK_ACTOR, { code: line.code!, expect: { status: "reserved" }, set: { status: "sold", binId: null }, movement: { type: "sale", reference: inv.number } }, session);
       }
       await writeAudit(WEBHOOK_ACTOR, { action: "invoice.paid", entity: "invoice", entityId: String(inv._id), reference: inv.number, after: { paymentId: event.paymentId } }, session);
+      return "applied";
     });
   } finally {
     await session.endSession();
   }
-  return "applied";
 }
 
 export function isObjectId(id: string): boolean {

@@ -6,6 +6,7 @@ import { api } from "@/lib/http";
 import { COLLECTIONS, formatPrice, slugify } from "@/lib/storefront/collections";
 import { LIMITS, SEO_IDEAL, type ListingContent } from "@/lib/storefront/listing";
 import type { ListingEditorView } from "@/server/services/catalog";
+import { webQuantity } from "./CatalogStatus";
 import { HighlightsField, Section, TextField } from "./fields";
 import { PhotoManager } from "./PhotoManager";
 import { PublishPanel } from "./PublishPanel";
@@ -90,7 +91,19 @@ export function ListingEditor({ initial, canEdit, canApprove }: ListingEditorPro
           <PhotoManager photoIds={content.photoIds} onChange={(ids) => set("photoIds", ids)} max={LIMITS.photos} stockPhotoIds={view.product.photoIds} disabled={disabled} />
         </Section>
 
-        <Section title="Product details" description={`SKU ${view.product.sku} · price ${formatPrice(view.product.mrp)} comes from the product's MRP.`}>
+        <Section title="Product details">
+          <dl aria-label="Product details from inventory" className="grid grid-cols-2 gap-x-5 gap-y-3 rounded-md border border-line bg-paper p-4 text-sm sm:grid-cols-3">
+            {[
+              ["Product name", view.product.name], ["SKU", view.product.sku], ["MRP", formatPrice(view.product.mrp)],
+              ["Category", view.product.category], ["Fabric", view.product.fabric], ["Colour from inventory", view.product.colour],
+              ["WEB stock", webQuantity(view.product.availableQuantity)],
+            ].filter(([, value]) => value).map(([label, value]) => (
+              <div key={label} className="min-w-0">
+                <dt className="text-xs text-ink-soft">{label}</dt>
+                <dd className="break-words font-semibold">{value}</dd>
+              </div>
+            ))}
+          </dl>
           <TextField label="Title" value={content.title} onChange={setTitle} max={LIMITS.title} disabled={disabled} placeholder="e.g. Pochampally Pattu Saree" />
           <TextField label="Web address" value={content.slug} prefix="/shop/sarees/" max={LIMITS.slug} disabled={disabled}
             onChange={(v) => { setSlugTouched(true); set("slug", v.toLowerCase().replace(/[^a-z0-9-]/g, "-")); }}
@@ -114,16 +127,17 @@ export function ListingEditor({ initial, canEdit, canApprove }: ListingEditorPro
 
         <Section title="Description" description="Write for the customer: how it feels, where to wear it, what makes it special.">
           <TextField label="Short description" value={content.shortDescription} onChange={(v) => set("shortDescription", v)} max={LIMITS.shortDescription} disabled={disabled}
-            hint="One line under the title." placeholder="Featherlight raga silk with a temple border." />
+            hint="One line under the title." placeholder="Summarise what makes this saree special." />
           <TextField label="Full description" value={content.description} onChange={(v) => set("description", v)} max={LIMITS.description} disabled={disabled} multiline={7}
-            hint="Leave a blank line between paragraphs." />
+            hint="Leave a blank line between paragraphs." placeholder="Describe the fabric, weave, border, and drape." />
           <HighlightsField value={content.highlights} onChange={(v) => set("highlights", v)} max={LIMITS.highlights} maxLength={LIMITS.highlight} disabled={disabled} />
           <TextField label="Care instructions" value={content.care} onChange={(v) => set("care", v)} max={LIMITS.care} disabled={disabled} multiline={2} placeholder="Dry clean only. Store folded in a muslin cloth." />
         </Section>
 
         <Section title="Search & sharing" description="What Google and WhatsApp link previews show. Left blank, we use the title and description.">
           <TextField label="Search title" value={content.seoTitle} onChange={(v) => set("seoTitle", v)} max={LIMITS.seoTitle} ideal={SEO_IDEAL.title} disabled={disabled} placeholder={`${content.title || "Title"} | Thanvi Boutique`} />
-          <TextField label="Search description" value={content.seoDescription} onChange={(v) => set("seoDescription", v)} max={LIMITS.seoDescription} ideal={SEO_IDEAL.description} disabled={disabled} multiline={3} />
+          <TextField label="Search description" value={content.seoDescription} onChange={(v) => set("seoDescription", v)} max={LIMITS.seoDescription} ideal={SEO_IDEAL.description} disabled={disabled} multiline={3}
+            placeholder="Summarise the saree for search results and shared links." />
           <SeoPreview content={content} />
         </Section>
       </div>

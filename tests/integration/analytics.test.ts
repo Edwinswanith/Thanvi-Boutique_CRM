@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Invoice } from "@/models/Invoice";
 import { Location } from "@/models/Location";
 import { removeDemoSales, seedDemoSales } from "@/server/seed/demoSales";
-import { salesOverview } from "@/server/services/analytics";
+import { dashboardSales, salesOverview } from "@/server/services/analytics";
 import { cancelInvoice } from "@/server/services/invoiceLifecycle";
 import { createInvoice } from "@/server/services/invoices";
 import { receiveStock } from "@/server/services/receiving";
@@ -30,7 +30,7 @@ async function twoStoresWithSales() {
 
 describe("sales overview", () => {
   it("adds up sales by store, salesperson, product and payment mode", async () => {
-    const { owner } = await twoStoresWithSales();
+    const { owner, sh1 } = await twoStoresWithSales();
     const o = await salesOverview(owner, { range: "30d" });
     expect(o.kpis.revenue.value).toBe(2_200_000);
     expect(o.kpis.invoices.value).toBe(2);
@@ -47,6 +47,8 @@ describe("sales overview", () => {
     expect(o.daily.at(-1)!.amount).toBe(2_200_000);
     expect(o.stock.available).toBe(2);
     expect(o.hasDemo).toBe(false);
+    expect(await dashboardSales(owner)).toEqual({ revenue: 2_200_000, today: 2_200_000, hasDemo: false, websiteOrders: o.websiteOrders });
+    expect(await dashboardSales(owner, sh1)).toMatchObject({ revenue: 2_000_000, today: 2_000_000 });
   });
 
   it("shows margin only to roles allowed to see cost, and only for sales with a known cost", async () => {

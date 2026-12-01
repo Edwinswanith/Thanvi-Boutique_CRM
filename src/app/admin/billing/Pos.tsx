@@ -1,35 +1,41 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { Notice, ScanInput } from "@/components/admin/ui";
-import type { InvoiceCalc } from "@/lib/gst/engine";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { ScanInput } from "@/components/admin/ScanInput";
+import { Notice } from "@/components/admin/ui";
+import { useBarcodeScanner } from "@/components/admin/useBarcodeScanner";
+import { BILL_TOTAL_CHANGED, toEngineDiscount } from "@/lib/gst/billing";
+import { calculateInvoice, stateFromGstin, supplyTypeFor, type InvoiceCalc, type TaxRuleInput } from "@/lib/gst/engine";
 import { api } from "@/lib/http";
 import { formatINR } from "@/lib/money";
-import type { ItemView } from "@/server/services/items";
-import type { LocationOption } from "@/server/services/myLocations";
+import type { BillPiece } from "@/server/services/invoicePieces";
 import { CustomerFields, EMPTY_CUSTOMER, type Customer } from "./CustomerFields";
 
 type Disc = { type: "percent" | "flat"; value: number } | null;
-interface CartLine { code: string; name: string; mrp: number; discount: Disc }
+interface CartLine extends BillPiece { discount: Disc }
 type Mode = "cash" | "upi" | "card" | "razorpay";
+type BillPreview = InvoiceCalc & { supplyType: string };
 
 interface Props {
-  stores: LocationOption[];
+  stores: { id: string; code: string; name: string; sellerState: string }[];
   initialStoreId: string;
   pricesIncludeTax: boolean;
+  roundToRupee: boolean;
+  rules: readonly TaxRuleInput[];
 }
 
-export function Pos({ stores, initialStoreId, pricesIncludeTax }: Props) {
+export function Pos({ stores, initialStoreId, pricesIncludeTax, roundToRupee, rules }: Props) {
   const router = useRouter();
   const [storeId, setStoreId] = useState(initialStoreId);
   const [channel, setChannel] = useState<"store" | "instagram" | "online">("store");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [billDisc, setBillDisc] = useState<Disc>(null);
   const [customer, setCustomer] = useState<Customer>(EMPTY_CUSTOMER);
-  const [calc, setCalc] = useState<(InvoiceCalc & { supplyType: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const cartRef = useRef<CartLine[]>([]);
+  const charging = useRef(false);
 
   const body = useCallback(
     (mode: Mode, reference = "") => ({
@@ -43,58 +49,100 @@ export function Pos({ stores, initialStoreId, pricesIncludeTax }: Props) {
     [storeId, channel, cart, billDisc, customer],
   );
 
-  useEffect(() => {
-    if (!cart.length) return setCalc(null);
-    const t = setTimeout(() => {
-      api<InvoiceCalc & { supplyType: string }>("/api/invoices/preview", { method: "POST", body: body("cash") })
-        .then((c) => { setCalc(c); setError(null); })
-        .catch((e) => setError(e instanceof Error ? e.message : "Preview failed"));
-    }, 200);
-    return () => clearTimeout(t);
-  }, [cart, billDisc, customer, body]);
-
-  async function scan(code: string) {
-    setError(null);
-    if (cart.some((l) => l.code === code)) return setError(`${code} is already on the bill`);
+  const sellerState = stores.find((store) => store.id === storeId)?.sellerState ?? stores[0].sellerState;
+  const buyerState = customer.stateCode || stateFromGstin(customer.gstin);
+  const supplyType = supplyTypeFor(sellerState, buyerState);
+  const pricingKey = useMemo(() => JSON.stringify([storeId, cart.map(({ code, discount }) => [code, discount]), billDisc, buyerState]),
+    [storeId, cart, billDisc, buyerState]);
+  const [repriced, setRepriced] = useState<{ key: string; calc: BillPreview }>();
+  const preview = useMemo((): { calc?: BillPreview; error?: string } => {
+    if (repriced?.key === pricingKey) return { calc: repriced.calc };
+    if (!cart.length) return {};
     try {
-      const { item } = await api<{ item: ItemView }>(`/api/items/${encodeURIComponent(code)}`);
-      if (item.location.id !== storeId) return setError(`${code} is at ${item.location.name}, not this store`);
-      if (item.status !== "available") return setError(`${code} is ${item.status.replace("_", " ")}`);
-      setCart((c) => [...c, { code: item.code, name: item.name, mrp: item.mrp, discount: null }]);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Scan failed");
+      const lines = cart.map(({ code, hsn, mrp, discount }) => ({ key: code, hsn, mrp, discount: toEngineDiscount(discount) }));
+      const totals = calculateInvoice(lines, rules, { pricesIncludeTax, roundToRupee, supplyType, billDiscount: toEngineDiscount(billDisc) });
+      return { calc: { ...totals, supplyType } };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Could not calculate the bill" };
     }
+  }, [repriced, pricingKey, cart, rules, pricesIncludeTax, roundToRupee, supplyType, billDisc]);
+  const calc = preview.calc;
+
+  function updateCart(lines: CartLine[]) {
+    cartRef.current = lines;
+    setCart(lines);
   }
 
+  const scanner = useBarcodeScanner({
+    disabled: busy,
+    duplicateMessage: (code) => cartRef.current.some((line) => line.code === code) ? `${code} is already on the bill.` : undefined,
+    async onScan({ code, signal }) {
+      setError(null);
+      if (cartRef.current.length >= 200) throw new Error("This bill has 200 pieces. Start another bill for additional items.");
+      const item = await api<BillPiece>(`/api/invoices/items/${encodeURIComponent(code)}?location=${storeId}`, { signal });
+      updateCart([...cartRef.current, { ...item, discount: null }]);
+      return { message: `${code} added to the bill.` };
+    },
+  });
+  const checking = scanner.pending > 0;
+
   async function charge(mode: Mode) {
+    if (charging.current || scanner.hasPending() || !calc) return;
     const reference = mode === "upi" || mode === "card" ? (window.prompt(`${mode.toUpperCase()} reference / last 4 digits (optional)`) ?? "") : "";
+    charging.current = true;
     setBusy(true);
     setError(null);
     try {
-      const res = await api<{ id: string; warning: string | null }>("/api/invoices", { method: "POST", body: body(mode, reference) });
+      const res = await api<{ id: string; warning: string | null }>("/api/invoices", {
+        method: "POST", body: { ...body(mode, reference), expectedGrandTotal: calc.totals.grandTotal },
+      });
       router.push(`/admin/billing/invoices/${res.id}${res.warning ? `?warning=${encodeURIComponent(res.warning)}` : ""}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Billing failed");
+      const message = e instanceof Error ? e.message : "Billing failed";
+      setError(message);
+      if (message === BILL_TOTAL_CHANGED) {
+        try {
+          const latest = await api<BillPreview>("/api/invoices/preview", { method: "POST", body: body("cash") });
+          const latestByCode = new Map(latest.lines.map((line) => [line.key, line]));
+          updateCart(cartRef.current.map((line) => {
+            const current = latestByCode.get(line.code);
+            return current ? { ...line, hsn: current.hsn, mrp: current.mrp } : line;
+          }));
+          setRepriced({ key: pricingKey, calc: latest });
+          router.refresh();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not reload the bill total");
+        }
+      }
+      charging.current = false;
       setBusy(false);
     }
   }
 
-  const lineCalc = (code: string) => calc?.lines.find((l) => l.key === code);
-  const setLineDisc = (code: string, d: Disc) => setCart((c) => c.map((l) => (l.code === code ? { ...l, discount: d } : l)));
+  const lineTotals = new Map(calc?.lines.map((line) => [line.key, line]));
+  const setLineDisc = (code: string, d: Disc) => updateCart(cartRef.current.map((line) => line.code === code ? { ...line, discount: d } : line));
+  const canPay = !busy && !checking && Boolean(calc);
+  const billError = error ?? preview.error;
 
   return (
     <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
       <div className="space-y-4">
         <div className="rise flex flex-wrap gap-3">
-          <select aria-label="Store" className="field w-auto" value={storeId} onChange={(e) => { setStoreId(e.target.value); setCart([]); }}>
+          <select aria-label="Store" className="field w-auto" value={storeId} disabled={busy || checking} onChange={(e) => {
+            if (charging.current || scanner.hasPending()) return;
+            setStoreId(e.target.value);
+            updateCart([]);
+            setError(null);
+            scanner.reset();
+          }}>
             {stores.map((s) => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}
           </select>
           <select aria-label="Channel" className="field w-auto" value={channel} onChange={(e) => setChannel(e.target.value as typeof channel)}>
             <option value="store">Walk-in</option><option value="instagram">Instagram order</option><option value="online">Website order</option>
           </select>
         </div>
-        <div className="panel rise rise-1 p-4"><ScanInput onScan={scan} label="Add" autoFocus placeholder="Scan saree tag" /></div>
-        {error && <Notice kind="err">{error}</Notice>}
+        <div className="panel rise rise-1 p-4"><ScanInput scanner={scanner} label="Add" autoFocus placeholder="Scan saree tag" /></div>
+        {billError && <Notice kind="err">{billError}</Notice>}
         <div className="panel rise rise-2 overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -105,7 +153,7 @@ export function Pos({ stores, initialStoreId, pricesIncludeTax }: Props) {
             </thead>
             <tbody>
               {cart.map((l) => {
-                const c = lineCalc(l.code);
+                const c = lineTotals.get(l.code);
                 return (
                   <tr key={l.code} className="border-b border-line/70">
                     <td className="px-4 py-2.5"><p className="font-semibold">{l.name}</p><p className="code text-xs text-gold">{l.code}</p></td>
@@ -113,7 +161,7 @@ export function Pos({ stores, initialStoreId, pricesIncludeTax }: Props) {
                     <td className="px-2"><DiscountInput value={l.discount} onChange={(d) => setLineDisc(l.code, d)} /></td>
                     <td className="code px-2 text-right text-xs">{c ? `${c.rate}%` : "…"}</td>
                     <td className="code px-4 text-right font-semibold">{c ? formatINR(c.total) : "…"}</td>
-                    <td className="pr-3"><button aria-label={`Remove ${l.code}`} className="text-ink-soft hover:text-madder" onClick={() => setCart((x) => x.filter((y) => y.code !== l.code))}>×</button></td>
+                    <td className="pr-3"><button aria-label={`Remove ${l.code}`} className="text-ink-soft hover:text-madder" onClick={() => updateCart(cartRef.current.filter((line) => line.code !== l.code))}>×</button></td>
                   </tr>
                 );
               })}
@@ -142,10 +190,10 @@ export function Pos({ stores, initialStoreId, pricesIncludeTax }: Props) {
           </div>
           <div className="grid grid-cols-3 gap-2 pt-3">
             {(["cash", "upi", "card"] as const).map((m) => (
-              <button key={m} className="btn btn-primary py-3 uppercase" disabled={busy || !calc} onClick={() => charge(m)}>{m}</button>
+              <button key={m} className="btn btn-primary py-3 uppercase" disabled={!canPay} onClick={() => charge(m)}>{m}</button>
             ))}
           </div>
-          <button className="btn btn-gold w-full py-3" disabled={busy || !calc} onClick={() => charge("razorpay")}>Send Razorpay payment link</button>
+          <button className="btn btn-gold w-full py-3" disabled={!canPay} onClick={() => charge("razorpay")}>Send Razorpay payment link</button>
           <p className="text-xs text-ink-soft">Razorpay bills stay open with the pieces on hold until payment is confirmed.</p>
         </div>
       </aside>

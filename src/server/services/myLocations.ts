@@ -1,4 +1,5 @@
 import { Types } from "mongoose";
+import { cache } from "react";
 import { Location, type LocationType } from "@/models/Location";
 import type { Actor } from "@/server/actor";
 
@@ -22,13 +23,15 @@ function toOption(location: { _id: Types.ObjectId; code: string; name: string; t
 }
 
 /** Active locations the actor works at (all of them for all-location roles). For dropdowns. */
-export async function myLocations(actor: Actor, types?: LocationType[]): Promise<LocationOption[]> {
+export const activeLocationsFor = cache(async function (actor: Actor, types?: LocationType[]) {
   const scope = actor.role.allLocations ? {} : { _id: { $in: actor.locationIds.map((id) => new Types.ObjectId(id)) } };
-  const docs = await Location.find({ ...scope, active: true, ...(types ? { type: { $in: types } } : {}) })
+  return Location.find({ ...scope, active: true, ...(types ? { type: { $in: types } } : {}) })
+    .select("code name type acceptsVendorStock gstin")
     .sort({ type: 1, code: 1 })
     .lean();
-  return docs.map(toOption);
-}
+});
+
+export const myLocations = cache(async (actor: Actor, types?: LocationType[]) => (await activeLocationsFor(actor, types)).map(toOption));
 
 /** All active locations (names only) — e.g. to pick which godown to request stock from. */
 export async function allLocationOptions(): Promise<LocationOption[]> {

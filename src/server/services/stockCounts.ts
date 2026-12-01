@@ -1,6 +1,7 @@
 import mongoose, { type ClientSession, type Types } from "mongoose";
 import { z } from "zod";
 import { AppError } from "@/lib/api";
+import { BARCODE_LENGTH_LIMIT, isBarcodeText, normalizeBarcode } from "@/lib/barcodeScan";
 import { objectId } from "@/lib/validation/inventory";
 import { Bin } from "@/models/Bin";
 import { Item, type ItemStatus } from "@/models/Item";
@@ -15,6 +16,7 @@ import { transitionItem } from "./stockLedger";
 
 const MAX_PIECES = 2_000;
 const ON_HAND: ItemStatus[] = ["available", "reserved", "damaged", "returned"];
+const RESTORABLE: ItemStatus[] = ON_HAND.filter((status) => status !== "reserved");
 const startSchema = z.object({
   locationId: objectId,
   sku: z.string().trim().toUpperCase().max(40).default(""),
@@ -26,6 +28,16 @@ const scanSchema = z.object({
   version: z.iso.datetime(),
   finish: z.boolean().default(false),
 });
+const countScanSchema = z.object({
+  code: z.string().trim().max(BARCODE_LENGTH_LIMIT + 2).transform(normalizeBarcode).refine(isBarcodeText, "Invalid barcode"),
+  version: z.iso.datetime(),
+});
+
+export interface CountScanResult {
+  code: string;
+  kind: "counted" | "found" | "unexpected";
+  message: string;
+}
 
 type Scope = { locationId: string | Types.ObjectId; sku: string; binId?: Types.ObjectId | null };
 type Count = StockCountDoc & { _id: Types.ObjectId };
@@ -64,6 +76,21 @@ export async function listStockCounts(actor: Actor) {
   return counts.map(summary);
 }
 
+export async function pendingCountReviews(actor: Actor, locationId?: string) {
+  if (locationId) assertLocation(actor, locationId);
+  const scope = locationId ? { locationId: oid(locationId, "location") } : locationFilter(actor);
+  const rows = await StockCount.aggregate<{ _id: Types.ObjectId; reference: string; locationName: string; differences: number }>([
+    { $match: { ...scope, status: "review" } },
+    { $sort: { createdAt: -1, _id: -1 } },
+    { $limit: 5 },
+    { $project: {
+      reference: 1, locationName: 1,
+      differences: { $add: ["$missing", "$found", "$unexpected"].map((key) => ({ $size: { $ifNull: [key, []] } })) },
+    } },
+  ]);
+  return rows.map(({ _id, ...row }) => ({ ...row, id: String(_id) }));
+}
+
 function findCount(actor: Actor, id: string) {
   return StockCount.findOne({ _id: oid(id, "stock count"), ...locationFilter(actor) });
 }
@@ -71,9 +98,11 @@ function findCount(actor: Actor, id: string) {
 export async function getStockCount(actor: Actor, id: string) {
   const count = await findCount(actor, id).lean();
   if (!count) throw new AppError("Stock count not found", 404);
+  const expected = new Set(count.expected.map(({ code }) => code));
   return {
     ...summary(count),
     scannedCodes: count.scanned, missingCodes: count.missing, foundCodes: count.found.map((piece) => piece.code),
+    scansOutsideSnapshot: count.scanned.filter((code) => !expected.has(code)),
     unexpectedCodes: count.unexpected, reason: count.reason, reviewedBy: count.reviewedBy,
     version: count.updatedAt.toISOString(), isCreator: String(count.createdBy) === actor.id,
   };
@@ -112,12 +141,38 @@ function assertEditCount(actor: Actor, count: Count) {
   if (String(count.createdBy) !== actor.id && !can(actor, "counts.approve")) throw new AppError("Ask the counter or a manager to update this count", 403);
 }
 
+function assertOpenCount(count: Count, version: string) {
+  if (count.status !== "open" || count.updatedAt.toISOString() !== version) throw new AppError("This count changed. Reopen it and continue.", 409);
+}
+
+/** Classifies a draft scan. Submission still reconciles against live stock. */
+export async function validateStockCountScan(actor: Actor, id: string, input: unknown): Promise<CountScanResult> {
+  const { code, version } = countScanSchema.parse(input);
+  const count = await findCount(actor, id).select({
+    createdBy: 1, status: 1, updatedAt: 1, locationId: 1, sku: 1, binId: 1, expected: { $elemMatch: { code } },
+  }).lean();
+  if (!count) throw new AppError("Stock count not found", 404);
+  assertEditCount(actor, count);
+  assertOpenCount(count, version);
+  const item = await Item.findOne({ code }).select("locationId sku binId status missingFrom").lean();
+  const unexpected = (reason: string): CountScanResult => ({ code, kind: "unexpected", message: `${reason} ${code} recorded as an unexpected scan.` });
+  if (!item) return unexpected("Barcode not found in inventory.");
+  if (!item.locationId.equals(count.locationId)) return unexpected("Piece is assigned to another location.");
+  if (count.sku && item.sku !== count.sku) return unexpected("Piece is outside the selected SKU.");
+  if (count.binId && !item.binId?.equals(count.binId)) return unexpected("Piece is assigned outside the selected bin.");
+  if (count.expected?.length && ON_HAND.includes(item.status)) return { code, kind: "counted", message: `${code} counted.` };
+  if (item.status === "missing" && item.missingFrom && RESTORABLE.includes(item.missingFrom)) {
+    return { code, kind: "found", message: `${code} recorded as found for manager review.` };
+  }
+  return unexpected(ON_HAND.includes(item.status) ? "Piece was outside the starting count." : `Piece is marked ${item.status.replace("_", " ")}.`);
+}
+
 export async function saveStockCount(actor: Actor, id: string, input: unknown) {
   const data = scanSchema.parse(input);
   const count = await findCount(actor, id).lean();
   if (!count) throw new AppError("Stock count not found", 404);
   assertEditCount(actor, count);
-  if (count.status !== "open" || count.updatedAt.toISOString() !== data.version) throw new AppError("This count changed. Reopen it and continue.", 409);
+  assertOpenCount(count, data.version);
   const scanned = [...new Set(data.codes)];
   const patch: Partial<Pick<StockCountDoc, "scanned" | "reason" | "missing" | "unexpected" | "status">> & { found?: PieceSnapshot[] } = { scanned, reason: data.reason };
 
@@ -126,7 +181,7 @@ export async function saveStockCount(actor: Actor, id: string, input: unknown) {
     const expected = new Set(count.expected.map((piece) => piece.code));
     const present = new Set(scanned);
     const extra = scanned.filter((code) => !expected.has(code));
-    const found = await Item.find({ ...pieceScope(count), code: { $in: extra }, status: "missing", missingFrom: { $in: ON_HAND.filter((status) => status !== "reserved") } })
+    const found = await Item.find({ ...pieceScope(count), code: { $in: extra }, status: "missing", missingFrom: { $in: RESTORABLE } })
       .select("code status updatedAt missingFrom").lean<PieceSnapshot[]>();
     const foundCodes = new Set(found.map((piece) => piece.code));
     patch.missing = count.expected.filter((piece) => !present.has(piece.code)).map((piece) => piece.code);

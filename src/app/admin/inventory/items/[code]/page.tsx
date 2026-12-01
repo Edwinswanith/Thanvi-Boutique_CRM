@@ -4,6 +4,7 @@ import { AppError } from "@/lib/api";
 import { can } from "@/server/actor";
 import { pageActor } from "@/server/page";
 import { listBins } from "@/server/services/bins";
+import { canSeeVendor } from "@/server/services/inventorySearch";
 import { itemHistory, lookupItem } from "@/server/services/items";
 import { ItemCard } from "../../ScanLookup";
 import { MoveBin } from "./MoveBin";
@@ -31,7 +32,7 @@ export default async function ItemPage({ params }: { params: Promise<{ code: str
     return (
       <>
         <PageHeader eyebrow="Inventory · Traceability" title={item.code} description="One piece, its whole life: from the vendor to the customer." />
-        <div className="rise rise-1"><ItemCard item={item} /></div>
+        <div className="rise rise-1"><ItemCard item={canSeeVendor(actor) ? item : { ...item, vendor: null }} showHistory={false} productHref={can(actor, "products.view") ? `/admin/inventory/products/${item.productId}` : null} /></div>
         {bins.length > 0 && ["available", "reserved", "damaged", "returned"].includes(item.status) && (
           <MoveBin code={item.code} bins={bins.map((b) => ({ id: b.id, code: b.code }))} currentBinId={item.bin?.id ?? null} />
         )}

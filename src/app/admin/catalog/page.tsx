@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Forbidden, PageHeader } from "@/components/admin/PageHeader";
+import { CatalogStatusBadge, webQuantity } from "@/components/admin/catalog/CatalogStatus";
 import { formatINR } from "@/lib/money";
 import { pageActor } from "@/server/page";
 import { listCatalog, type CatalogStatus } from "@/server/services/catalog";
@@ -14,50 +15,45 @@ const TABS: { key: "all" | CatalogStatus; label: string }[] = [
   { key: "unlisted", label: "Not on website" },
 ];
 
-const BADGE: Record<CatalogStatus, { label: string; cls: string }> = {
-  published: { label: "Live", cls: "bg-leaf-wash text-leaf" },
-  draft: { label: "Draft", cls: "bg-gold-wash text-ink" },
-  unlisted: { label: "Not listed", cls: "bg-ink/8 text-ink-soft" },
-};
+const AVAILABILITY = [
+  { key: "all", label: "All WEB stock" },
+  { key: "in-stock", label: "In stock at WEB" },
+  { key: "out-of-stock", label: "No available WEB stock" },
+] as const;
+const PAGE_SIZE = 40;
+const ACTIONS: Record<CatalogStatus, string> = { published: "Edit listing", draft: "Continue editing", unlisted: "Prepare listing" };
 
-const STEPS = [
-  { n: "1", title: "Received into stock", body: "The godown receives the saree. It gets a SKU, MRP and a quick photo." },
-  { n: "2", title: "Write & photograph", body: "Add studio photos, the title, description, highlights and search text here." },
-  { n: "3", title: "Publish", body: "Check the list, press Publish, and it's live on the website. Unpublish any time." },
-];
-
-export default async function CatalogPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string }> }) {
+export default async function CatalogPage({ searchParams }: {
+  searchParams: Promise<{ q?: string; status?: string; availability?: string; page?: string }>;
+}) {
   const { actor, allowed } = await pageActor("catalog.view");
   if (!allowed) return <Forbidden />;
   const sp = await searchParams;
-  const status = TABS.some((t) => t.key === sp.status) ? (sp.status as "all" | CatalogStatus) : "all";
-  const q = (sp.q ?? "").slice(0, 80);
-  const { rows, counts } = await listCatalog(actor, { q, status });
-  const href = (s: string) => `/admin/catalog?${new URLSearchParams({ ...(q ? { q } : {}), ...(s !== "all" ? { status: s } : {}) })}`;
+  const status = TABS.find((tab) => tab.key === sp.status)?.key ?? "all";
+  const availability = AVAILABILITY.find((option) => option.key === sp.availability)?.key ?? "all";
+  const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 80) : "";
+  const askedPage = Number(sp.page);
+  const page = Number.isSafeInteger(askedPage) && askedPage > 0 && askedPage <= 100_000 ? askedPage : 1;
+  const { rows, counts, total } = await listCatalog(actor, { q, status, availability, page, limit: PAGE_SIZE });
+  const href = (s: typeof status, p = 1) => {
+    const params = new URLSearchParams({
+      ...(q ? { q } : {}), ...(s !== "all" ? { status: s } : {}),
+      ...(availability !== "all" ? { availability } : {}), ...(p > 1 ? { page: String(p) } : {}),
+    });
+    return params.size ? `/admin/catalog?${params}` : "/admin/catalog";
+  };
 
   return (
     <>
       <PageHeader
         eyebrow="Website · Content"
         title="Online catalog"
-        description="Photos, copy and search details for every product on the website. Price always comes from the product's MRP."
-        actions={<Link href="/shop" target="_blank" className="btn btn-ghost">View website ↗</Link>}
+        description="Find product designs by name or SKU, then filter by publishing status or available WEB stock."
+        actions={<Link href="/shop" target="_blank" rel="noopener" className="btn btn-ghost">View website</Link>}
       />
 
-      <ol className="rise rise-1 mb-8 grid gap-3 md:grid-cols-3" aria-label="How a product gets onto the website">
-        {STEPS.map((s) => (
-          <li key={s.n} className="flex gap-3 rounded-lg border border-line bg-card/70 p-4">
-            <span className="code grid h-7 w-7 shrink-0 place-items-center rounded-full bg-ink text-xs text-gold-bright">{s.n}</span>
-            <div>
-              <p className="text-sm font-semibold">{s.title}</p>
-              <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">{s.body}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
-
-      <div className="rise rise-2 mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-line">
-        <nav className="-mb-px flex gap-1 overflow-x-auto" aria-label="Filter by status">
+      <div className="mb-6 space-y-4">
+        <nav className="flex gap-1 overflow-x-auto border-b border-line" aria-label="Filter by status">
           {TABS.map((t) => (
             <Link key={t.key} href={href(t.key)} aria-current={status === t.key ? "page" : undefined}
               className={`flex items-center gap-2 border-b-2 px-4 py-2 text-sm whitespace-nowrap transition-colors ${status === t.key ? "border-gold font-semibold" : "border-transparent text-ink-soft hover:text-ink"}`}>
@@ -66,43 +62,63 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
             </Link>
           ))}
         </nav>
-        <form action="/admin/catalog" className="mb-2 flex gap-2">
+        <form action="/admin/catalog" className="flex flex-wrap items-end gap-3">
           {status !== "all" && <input type="hidden" name="status" value={status} />}
-          <input name="q" defaultValue={q} className="field w-56" placeholder="Search name or SKU" aria-label="Search catalog" />
-          <button className="btn btn-ghost">Search</button>
+          <label className="min-w-40 grow text-sm font-semibold sm:max-w-xs">
+            Search catalog
+            <input name="q" defaultValue={q} maxLength={80} className="field mt-1" placeholder="Name or SKU" />
+          </label>
+          <label className="min-w-40 grow text-sm font-semibold sm:max-w-xs">
+            WEB stock
+            <select name="availability" defaultValue={availability} className="field mt-1">
+              {AVAILABILITY.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}
+            </select>
+          </label>
+          <button className="btn btn-ghost">Apply filters</button>
         </form>
       </div>
 
       {rows.length === 0 ? (
         <div className="panel p-10 text-center text-sm text-ink-soft">
-          {counts.all === 0 ? "No products yet. Products appear here once stock is received at a godown." : "Nothing matches this filter."}
+          {counts.all === 0 && !q && availability === "all"
+            ? "Products appear here once stock is received at a godown."
+            : "No designs match these filters. Try a different status or WEB stock filter."}
         </div>
       ) : (
-        <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        <ul aria-label="Catalog products" className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {rows.map((r, i) => (
             <li key={r.productId} className="rise" style={{ animationDelay: `${Math.min(i, 12) * 30}ms` }}>
-              <Link href={`/admin/catalog/${r.productId}`} className="group block overflow-hidden rounded-lg border border-line bg-card transition-all hover:-translate-y-0.5 hover:border-gold-bright hover:shadow-[0_14px_30px_-20px_rgba(37,36,43,.5)]">
-                <div className="relative aspect-[3/4] bg-gold-wash">
+              <Link href={`/admin/catalog/${r.productId}`} className="group flex h-full flex-col overflow-hidden rounded-lg border border-line bg-card transition-all hover:-translate-y-0.5 hover:border-gold-bright hover:shadow-[0_14px_30px_-20px_rgba(37,36,43,.5)]">
+                <div className="relative aspect-[3/4] shrink-0 overflow-hidden bg-gold-wash">
                   {r.coverPhotoId ? (
                     // eslint-disable-next-line @next/next/no-img-element -- authenticated GridFS photo
-                    <img src={`/api/catalog/photos/${r.coverPhotoId}`} alt="" loading="lazy" className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]" />
+                    <img src={`/api/catalog/photos/${r.coverPhotoId}?size=thumb`} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]" />
                   ) : (
-                    <div className="grid h-full place-items-center text-xs text-ink-soft">No photo yet</div>
+                    <div className="absolute inset-0 grid place-items-center text-xs text-ink-soft">No photo yet</div>
                   )}
-                  <span className={`absolute top-2 left-2 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${BADGE[r.status].cls}`}>{BADGE[r.status].label}</span>
+                  <div className="absolute top-2 left-2"><CatalogStatusBadge status={r.status} /></div>
                 </div>
-                <div className="p-3">
-                  <p className="truncate text-sm font-semibold">{r.title ?? r.name}</p>
-                  <p className="mt-0.5 flex justify-between text-xs text-ink-soft">
-                    <span className="code text-gold">{r.sku}</span>
-                    <span className="code">{formatINR(r.mrp)}</span>
+                <div className="flex flex-1 flex-col p-3">
+                  <p className="break-words text-sm font-semibold">{r.name}</p>
+                  <p className="mt-0.5 flex flex-wrap justify-between gap-x-2 text-xs text-ink-soft">
+                    <span className="code break-all text-gold">{r.sku}</span>
+                    <span>MRP <span className="code whitespace-nowrap">{formatINR(r.mrp)}</span></span>
                   </p>
-                  <p className="mt-2 text-xs font-semibold text-ink group-hover:text-gold">{r.status === "unlisted" ? "Create listing →" : "Edit listing →"}</p>
+                  <p className="mt-2 text-xs text-ink-soft">{webQuantity(r.availableQuantity)}</p>
+                  {r.status === "published" && r.availableQuantity === 0 && <p className="text-xs font-semibold text-madder">Out of stock</p>}
+                  <p className="mt-auto pt-2 text-xs font-semibold text-ink group-hover:text-gold">{ACTIONS[r.status]}</p>
                 </div>
               </Link>
             </li>
           ))}
         </ul>
+      )}
+      {(page > 1 || page * PAGE_SIZE < total) && (
+        <nav aria-label="Catalog pages" className="mt-5 flex flex-wrap items-center gap-4 text-sm">
+          {page > 1 && <Link href={href(status, page - 1)} className="underline">Previous page</Link>}
+          <span>Page {page} of {Math.max(1, Math.ceil(total / PAGE_SIZE))}</span>
+          {page * PAGE_SIZE < total && <Link href={href(status, page + 1)} className="underline">Next page</Link>}
+        </nav>
       )}
     </>
   );

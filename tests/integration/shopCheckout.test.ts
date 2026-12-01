@@ -4,9 +4,11 @@ import { Item } from "@/models/Item";
 import { Location } from "@/models/Location";
 import { Order } from "@/models/Order";
 import { Product } from "@/models/Product";
+import { ShopCart } from "@/models/ShopCart";
 import { StockMovement } from "@/models/StockMovement";
 import { Vendor } from "@/models/Vendor";
 import { WebListing } from "@/models/WebListing";
+import { changeShopCart } from "@/server/services/shopCart";
 import { cancelTestOrder, placeTestOrder } from "@/server/services/shopCheckout";
 import { salesOverview } from "@/server/services/analytics";
 import { createInvoice } from "@/server/services/invoices";
@@ -16,7 +18,7 @@ import { actorWithRole, setupTestDb } from "../setup/db";
 
 setupTestDb();
 
-async function stock() {
+async function stock(extraOnlinePiece = false) {
   const web = await Location.findOne({ code: "WEB" }).orFail();
   const godown = await Location.findOne({ code: "GD1" }).orFail();
   const vendor = await Vendor.create({ code: "QA-VENDOR", name: "QA vendor" });
@@ -26,6 +28,10 @@ async function stock() {
     { code: "QA-001", productId: product.id, sku: "QA", vendorId: vendor.id, locationId: web.id },
     { code: "QA-002", productId: product.id, sku: "QA", vendorId: vendor.id, locationId: godown.id },
   ]);
+  if (extraOnlinePiece) {
+    await Item.create({ code: "QA-003", productId: product.id, sku: "QA", vendorId: vendor.id, locationId: web.id });
+  }
+  return product;
 }
 
 function request(paymentMethod: "dummy" | "cod" = "dummy") {
@@ -35,6 +41,41 @@ function request(paymentMethod: "dummy" | "cod" = "dummy") {
     lines: [{ slug: "qa-saree", quantity: 1, unitPrice: 105000 }],
   };
 }
+
+it("persists concurrent guest bag changes and checks current catalog data", async () => {
+  const product = await stock(true);
+  const cartId = randomUUID();
+  const slug = "qa-saree";
+  const add = { action: "add", slug } as const;
+  await Promise.all([changeShopCart(cartId, add), changeShopCart(cartId, add)]);
+  expect(await ShopCart.findById(cartId).lean()).toMatchObject({ lines: [{ slug, qty: 2 }] });
+  expect((await changeShopCart(randomUUID(), { action: "refresh" })).lines).toEqual([]);
+  expect((await changeShopCart(cartId, { action: "changeQuantity", slug, delta: 1 })).lines[0].qty).toBe(2);
+  expect((await changeShopCart(cartId, { action: "changeQuantity", slug, delta: -1 })).lines[0].qty).toBe(1);
+  await Product.updateOne({ _id: product.id }, { mrp: 115000 });
+  expect((await changeShopCart(cartId, { action: "refresh" })).lines).toMatchObject([{ slug, qty: 1, price: 115000 }]);
+  expect(await Item.countDocuments({ status: "available" })).toBe(3);
+  await WebListing.updateOne({ slug }, { status: "draft" });
+  expect(await changeShopCart(cartId, { action: "refresh" })).toEqual({ lines: [], removed: ["QA Saree"] });
+  expect(await ShopCart.findById(cartId).lean()).toMatchObject({ lines: [] });
+});
+
+it("clears the purchased MongoDB bag lines when a test order commits", async () => {
+  await stock(true);
+  const cartId = randomUUID();
+  const slug = "qa-saree";
+  const add = { action: "add", slug } as const;
+  await changeShopCart(cartId, add);
+  const input = request();
+  await expect(placeTestOrder({ ...input, expectedTotal: 1 }, cartId)).rejects.toMatchObject({ status: 409 });
+  expect(await ShopCart.findById(cartId).lean()).toMatchObject({ lines: [{ slug, qty: 1 }] });
+
+  const order = await placeTestOrder(input, cartId);
+  expect(await ShopCart.findById(cartId).lean()).toMatchObject({ lines: [] });
+  await changeShopCart(cartId, add);
+  expect(await placeTestOrder(input, cartId)).toEqual(order);
+  expect(await ShopCart.findById(cartId).lean()).toMatchObject({ lines: [{ slug, qty: 1 }] });
+});
 
 it.each([["dummy", "test_paid"], ["cod", "pending"]] as const)("saves a %s order and consumes exactly one WEB piece", async (method, status) => {
   await stock();

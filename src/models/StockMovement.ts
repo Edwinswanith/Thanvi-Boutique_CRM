@@ -35,6 +35,8 @@ const stockMovementSchema = new Schema(
 
 stockMovementSchema.index({ itemId: 1, createdAt: 1 });
 stockMovementSchema.index({ code: 1, createdAt: 1 });
+/** Reads a goods receipt back by its reference (GRN confirmation, labels). */
+stockMovementSchema.index({ reference: 1, type: 1 });
 
 export type StockMovementDoc = InferSchemaType<typeof stockMovementSchema>;
 export const StockMovement: Model<StockMovementDoc> =

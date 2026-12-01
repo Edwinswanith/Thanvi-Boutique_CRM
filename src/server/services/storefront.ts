@@ -1,5 +1,7 @@
 import { Types } from "mongoose";
+import { cache } from "react";
 import { connectDb } from "@/lib/db";
+import { MAX_CART_LINES } from "@/lib/storefront/cart";
 import { collectionLabel, isCollectionKey, type CollectionKey } from "@/lib/storefront/collections";
 import { effectiveSeo } from "@/lib/storefront/listing";
 import { Item } from "@/models/Item";
@@ -101,13 +103,13 @@ export async function listPublished(opts: { collection?: string; sort?: string; 
   return opts.limit ? sorted.slice(0, opts.limit) : sorted;
 }
 
-export async function getPublishedBySlug(slug: string): Promise<StoreProductDetail | null> {
+export const getPublishedBySlug = cache(async (slug: string): Promise<StoreProductDetail | null> => {
   await connectDb();
   if (!/^[a-z0-9-]{1,80}$/.test(slug)) return null;
   const listing = await WebListing.findOne({ slug, status: "published" }).lean<ListingLean>();
   if (!listing) return null;
   return (await withPrices([listing]))[0] ?? null;
-}
+});
 
 /** Same collection first, then everything else that's live. */
 export async function relatedPublished(slug: string, count = 4): Promise<StoreProduct[]> {
@@ -118,7 +120,7 @@ export async function relatedPublished(slug: string, count = 4): Promise<StorePr
 }
 
 /** Collections that have at least one live product, in display order. */
-export async function liveCollections(): Promise<{ key: CollectionKey; cover: string | null }[]> {
+export const liveCollections = cache(async (): Promise<{ key: CollectionKey; cover: string | null }[]> => {
   await connectDb();
   const rows = await WebListing.aggregate<{ _id: string; cover: string | null }>([
     { $match: { status: "published" } },
@@ -126,7 +128,7 @@ export async function liveCollections(): Promise<{ key: CollectionKey; cover: st
     { $group: { _id: "$collectionKey", cover: { $first: { $arrayElemAt: ["$photoIds", 0] } } } },
   ]);
   return rows.filter((r) => isCollectionKey(r._id)).map((r) => ({ key: r._id as CollectionKey, cover: r.cover ? mediaUrl(r.cover) : null }));
-}
+});
 
 /** A photo is public only while a published listing uses it. */
 export async function isPublishedPhoto(photoId: string): Promise<boolean> {
@@ -138,7 +140,7 @@ export async function isPublishedPhoto(photoId: string): Promise<boolean> {
 /** Fresh bag data for the given slugs (public, published only, max 50). */
 export async function publishedBySlugs(slugs: readonly string[]): Promise<{ slug: string; title: string; price: number; availableQuantity: number; image: string; colour: string; collection: string }[]> {
   await connectDb();
-  const clean = [...new Set(slugs)].filter((s) => /^[a-z0-9-]{1,80}$/.test(s)).slice(0, 50);
+  const clean = [...new Set(slugs)].filter((s) => /^[a-z0-9-]{1,80}$/.test(s)).slice(0, MAX_CART_LINES);
   if (clean.length === 0) return [];
   const listings = await WebListing.find({ slug: { $in: clean }, status: "published" }).lean<ListingLean[]>();
   return (await withPrices(listings)).map((p) => ({

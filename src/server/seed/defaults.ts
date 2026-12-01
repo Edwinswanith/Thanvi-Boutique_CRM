@@ -2,11 +2,13 @@ import {
   ACTIONS,
   DATA_MODULES,
   SYSTEM_MODULES,
+  TRANSFER_ACTIONS,
   permissionsFor,
   type Action,
   type DataModule,
   type Permission,
   type SystemModule,
+  type TransferPermission,
 } from "@/lib/rbac/permissions";
 import type { LocationType } from "@/models/Location";
 
@@ -21,7 +23,7 @@ export interface RoleSeed {
   builtIn: true;
 }
 
-const allData = Object.keys(DATA_MODULES) as DataModule[];
+const allData = (Object.keys(DATA_MODULES) as DataModule[]).filter((module) => module !== "transfers");
 const allSystem = Object.keys(SYSTEM_MODULES) as SystemModule[];
 const RW: Action[] = ["view", "create", "edit"];
 
@@ -40,7 +42,11 @@ export const DEFAULT_ROLES: readonly RoleSeed[] = [
     name: "Owner / Admin",
     slug: "owner",
     description: "Manages all locations, business operations, confidential data and settings.",
-    permissions: [...permissionsFor(allData, ACTIONS), ...permissionsFor(allSystem, ACTIONS)],
+    permissions: [
+      ...permissionsFor(allData, ACTIONS),
+      ...permissionsFor(allSystem, ACTIONS),
+      ...Object.keys(TRANSFER_ACTIONS).map((action) => `transfers.${action}` as TransferPermission),
+    ],
     isSystem: false,
     confidential: true,
     allLocations: true,
@@ -52,7 +58,8 @@ export const DEFAULT_ROLES: readonly RoleSeed[] = [
     description: "Oversees all stores: stock, sales, staff and approvals.",
     permissions: [
       ...permissionsFor(["dashboard", "reports", "audit"], ["view", "export"]),
-      ...permissionsFor(["inventory", "counts", "transfers", "sales", "orders", "offers", "customers", "staff", "incentives"], [...RW, "approve", "export"]),
+      ...permissionsFor(["inventory", "counts", "sales", "orders", "offers", "customers", "staff", "incentives"], [...RW, "approve", "export"]),
+      "transfers.view", "transfers.approve", "transfers.resolve", "transfers.export",
       ...permissionsFor(["products"], ["view"]),
     ],
     isSystem: false,
@@ -66,7 +73,8 @@ export const DEFAULT_ROLES: readonly RoleSeed[] = [
     description: "Runs one store: inventory, stock requests, staff, attendance and incentives.",
     permissions: [
       ...permissionsFor(["dashboard", "reports"], ["view"]),
-      ...permissionsFor(["inventory", "counts", "transfers", "sales", "orders", "customers", "staff", "incentives"], [...RW, "approve"]),
+      ...permissionsFor(["inventory", "counts", "sales", "orders", "customers", "staff", "incentives"], [...RW, "approve"]),
+      "transfers.view", "transfers.create", "transfers.receive", "transfers.cancel",
       ...permissionsFor(["products", "offers"], ["view"]),
     ],
     isSystem: false,
@@ -92,7 +100,8 @@ export const DEFAULT_ROLES: readonly RoleSeed[] = [
     slug: "godown-staff",
     description: "Receives vendor stock, prints labels, dispatches and receives transfers.",
     permissions: [
-      ...permissionsFor(["inventory", "counts", "transfers", "products"], RW),
+      ...permissionsFor(["inventory", "counts", "products"], RW),
+      "transfers.view", "transfers.direct", "transfers.dispatch", "transfers.receive", "transfers.cancel",
       ...permissionsFor(["vendors"], ["create"]),
     ],
     isSystem: false,

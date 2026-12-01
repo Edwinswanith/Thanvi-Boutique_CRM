@@ -60,12 +60,15 @@ async function websiteOrders(actor: Actor, match: Record<string, unknown>): Prom
       amount: { $sum: "$total" },
       count: { $sum: 1 },
     } },
-  ]), totalsFor({ ...match, channel: "online", status: { $in: SOLD }, number: { $not: { $regex: `^${DEMO_INVOICE_PREFIX}` } } })]);
+  ]), Invoice.aggregate<Group<null>>([
+    { $match: { ...match, channel: "online", status: { $in: SOLD }, number: { $not: { $regex: "^" + DEMO_INVOICE_PREFIX } } } },
+    { $group: { _id: null, ...money } },
+  ])]);
   const summary = (method: string) => {
     const row = rows.find((entry) => entry._id === method);
     return { count: row?.count ?? 0, amount: row?.amount ?? 0 };
   };
-  return { invoiced: { count: invoiced.count, amount: invoiced.amount }, dummy: summary("dummy"), cod: summary("cod"), cancelled: summary("cancelled").count };
+  return { invoiced: { count: invoiced[0]?.count ?? 0, amount: invoiced[0]?.amount ?? 0 }, dummy: summary("dummy"), cod: summary("cod"), cancelled: summary("cancelled").count };
 }
 
 const money = { amount: { $sum: "$totals.grandTotal" }, count: { $sum: 1 } };
@@ -83,6 +86,27 @@ const totalsStage: PipelineStage.FacetPipelineStage = {
   },
 };
 const dayKey = { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: TIMEZONE } };
+
+/** Home only needs current sales totals and the website payment states. */
+export async function dashboardSales(actor: Actor, locationId?: string, now = new Date()) {
+  if (locationId) assertLocation(actor, locationId);
+  const scope = locationId ? { locationId: oid(locationId, "location") } : locationFilter(actor);
+  const window = rangeWindow("30d", now);
+  const dates = { createdAt: { $gte: window.from, $lte: window.to } };
+  const today = startOfIstDay(now);
+  const [[sales], hasDemo, online] = await Promise.all([
+    Invoice.aggregate<{ revenue: number; today: number }>([
+      { $match: { ...scope, ...dates, status: { $in: SOLD } } },
+      { $group: {
+        _id: null, revenue: { $sum: "$totals.grandTotal" },
+        today: { $sum: { $cond: [{ $gte: ["$createdAt", today] }, "$totals.grandTotal", 0] } },
+      } },
+    ]),
+    Invoice.exists({ ...scope, number: { $regex: "^" + DEMO_INVOICE_PREFIX } }),
+    websiteOrders(actor, { ...scope, ...dates }),
+  ]);
+  return { today: sales?.today ?? 0, revenue: sales?.revenue ?? 0, hasDemo: Boolean(hasDemo), websiteOrders: online };
+}
 
 async function facets(match: Record<string, unknown>): Promise<Facets> {
   const [result] = await Invoice.aggregate<Facets>([

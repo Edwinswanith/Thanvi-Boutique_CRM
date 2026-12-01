@@ -3,17 +3,18 @@
 import { useState } from "react";
 import { api } from "@/lib/http";
 import type { UserView } from "@/server/services/users";
-import { UserForm, type LocationOption, type RoleOption } from "./UserForm";
+import { UserForm, type LocationOption, type RoleOption, type SupplierOption } from "./UserForm";
 
 interface Props {
   initial: UserView[];
   roles: RoleOption[];
   locations: LocationOption[];
+  suppliers?: SupplierOption[];
   selfId: string;
   perms: { create: boolean; edit: boolean };
 }
 
-export function UsersManager({ initial, roles, locations, selfId, perms }: Props) {
+export function UsersManager({ initial, roles, locations, suppliers, selfId, perms }: Props) {
   const [users, setUsers] = useState(initial);
   const [editing, setEditing] = useState<UserView | "new" | null>(null);
   const [query, setQuery] = useState("");
@@ -104,6 +105,7 @@ export function UsersManager({ initial, roles, locations, selfId, perms }: Props
           user={editing === "new" ? null : editing}
           roles={roles}
           locations={locations}
+          suppliers={suppliers}
           isSelf={editing !== "new" && editing.id === selfId}
           onClose={() => setEditing(null)}
           onSaved={upsert}

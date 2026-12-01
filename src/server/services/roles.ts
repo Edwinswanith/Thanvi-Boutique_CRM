@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { AppError } from "@/lib/api";
-import { isOwnerAdmin, sanitizePermissions } from "@/lib/rbac/permissions";
+import { effectivePermissions, isOwnerAdmin, sanitizePermissions } from "@/lib/rbac/permissions";
 import { roleCreateSchema, roleUpdateSchema } from "@/lib/validation/schemas";
 import { Role } from "@/models/Role";
 import { User } from "@/models/User";
@@ -38,7 +38,7 @@ function toView(doc: RoleLean, userCount = 0): RoleView {
     name: doc.name,
     slug: doc.slug,
     description: doc.description ?? "",
-    permissions: [...doc.permissions],
+    permissions: [...effectivePermissions(doc)],
     isSystem: doc.isSystem,
     confidential: doc.confidential,
     allLocations: doc.allLocations,

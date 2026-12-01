@@ -8,6 +8,7 @@ export interface Actor {
   readonly email: string;
   readonly role: RoleLike & { readonly id: string; readonly name: string };
   readonly locationIds: readonly string[];
+  readonly vendorId?: string | null;
 }
 
 export function can(actor: Actor, permission: Permission): boolean {

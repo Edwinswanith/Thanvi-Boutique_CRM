@@ -34,4 +34,7 @@ export const publishSchema = z.object({ publish: z.boolean() });
 export const catalogQuerySchema = z.object({
   q: z.string().trim().max(80).optional().default(""),
   status: z.enum(["all", "published", "draft", "unlisted"]).optional().default("all"),
+  availability: z.enum(["all", "in-stock", "out-of-stock"]).default("all"),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  limit: z.coerce.number().int().min(1).max(500).default(500),
 });

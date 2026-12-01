@@ -35,6 +35,7 @@ const itemSchema = new Schema(
 
 itemSchema.index({ locationId: 1, status: 1 });
 itemSchema.index({ binId: 1, status: 1 });
+itemSchema.index({ productId: 1, locationId: 1, status: 1 });
 
 export type ItemDoc = InferSchemaType<typeof itemSchema>;
 export const Item: Model<ItemDoc> = (models.Item as Model<ItemDoc>) || model<ItemDoc>("Item", itemSchema);

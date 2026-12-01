@@ -83,6 +83,7 @@ const invoiceSchema = new Schema(
 );
 
 invoiceSchema.index({ locationId: 1, createdAt: -1 });
+invoiceSchema.index({ createdAt: -1, _id: -1 });
 invoiceSchema.index({ status: 1 });
 invoiceSchema.index({ "razorpay.linkId": 1 });
 

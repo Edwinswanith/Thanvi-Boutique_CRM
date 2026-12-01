@@ -1,6 +1,8 @@
 import { permissionsFor, SYSTEM_MODULES, type SystemModule } from "@/lib/rbac/permissions";
 import { AppMeta } from "@/models/AppMeta";
 import { InvoiceSettings } from "@/models/InvoiceSettings";
+import { Invoice } from "@/models/Invoice";
+import { Item } from "@/models/Item";
 import { Role } from "@/models/Role";
 import { TaxRule } from "@/models/TaxRule";
 
@@ -94,6 +96,13 @@ const MIGRATIONS: Migration[] = [
       ]) {
         if (!(await Role.exists({ name }))) await Role.updateOne({ slug, builtIn: true, name: priorName }, { $set: { name } });
       }
+    },
+  },
+  {
+    key: "2026-11-27-indexes-for-stock-and-invoice-pages",
+    run: async () => {
+      await Item.collection.createIndex({ productId: 1, locationId: 1, status: 1 });
+      await Invoice.collection.createIndex({ createdAt: -1, _id: -1 });
     },
   },
 ];

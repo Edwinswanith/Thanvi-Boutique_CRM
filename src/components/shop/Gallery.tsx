@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { PublishedPhoto as Image } from "./PublishedPhoto";
 import { useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 interface GalleryProps {
@@ -54,11 +54,9 @@ export function Gallery({ photos, alt }: GalleryProps) {
         {/* Desktop: stacked crossfade + zoom */}
         <div className="relative hidden aspect-[3/4] cursor-zoom-in overflow-hidden rounded-[3px] bg-gold-wash lg:block"
           onMouseMove={onMove} onMouseLeave={() => setZoom(null)}>
-          {photos.map((src, i) => (
-            <Image key={src} src={src} alt={i === active ? alt : ""} fill priority={i === 0} sizes="(min-width: 1024px) 50vw, 100vw"
-              className={`object-cover object-top transition-[opacity,transform] duration-500 ease-out ${i === active ? "opacity-100" : "opacity-0"}`}
-              style={i === active && zoom ? { transform: "scale(1.9)", transformOrigin: `${zoom.x}% ${zoom.y}%` } : undefined} />
-          ))}
+          <Image src={photos[active] ?? photos[0]} alt={alt} fill priority={active === 0} sizes="(min-width: 1024px) 50vw, 100vw"
+            className="object-cover object-top transition-transform duration-500 ease-out"
+            style={zoom ? { transform: "scale(1.9)", transformOrigin: `${zoom.x}% ${zoom.y}%` } : undefined} />
           {!zoom && <span className="pointer-events-none absolute right-3 bottom-3 rounded-full bg-paper/85 px-3 py-1 text-[10px] font-semibold tracking-[0.16em] backdrop-blur fade-in">HOVER TO ZOOM</span>}
         </div>
 
@@ -67,7 +65,7 @@ export function Gallery({ photos, alt }: GalleryProps) {
           onScroll={(e) => setActive(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
           {photos.map((src, i) => (
             <div key={src} className="relative h-full w-full shrink-0 snap-center">
-              <Image src={src} alt={i === 0 ? alt : `${alt}, photo ${i + 1}`} fill priority={i === 0} sizes="100vw" className="object-cover object-top" />
+              <Image src={src} alt={i === 0 ? alt : `${alt}, photo ${i + 1}`} fill priority={i === 0} sizes="(min-width: 1024px) 50vw, 100vw" className="object-cover object-top" />
             </div>
           ))}
         </div>

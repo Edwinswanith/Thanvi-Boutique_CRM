@@ -5,6 +5,7 @@ import { checkoutSchema, type CheckoutQuote, type CheckoutResult } from "@/lib/s
 import { Item } from "@/models/Item";
 import { Location } from "@/models/Location";
 import { Order } from "@/models/Order";
+import { ShopCart } from "@/models/ShopCart";
 import type { Actor } from "@/server/actor";
 import { locationFilter } from "@/server/scope";
 import { writeAudit } from "./audit";
@@ -25,7 +26,7 @@ export function canOpenTestInvoice(id: string, token: string): boolean {
   return /^[a-f0-9]{64}$/.test(token) && timingSafeEqual(Buffer.from(token), Buffer.from(invoiceToken(id)));
 }
 
-export async function placeTestOrder(input: unknown): Promise<CheckoutResult> {
+export async function placeTestOrder(input: unknown, cartId?: string): Promise<CheckoutResult> {
   const { requestId, expectedTotal, ...data } = checkoutSchema.parse(input);
   const requestHash = createHash("sha256").update(JSON.stringify(data)).digest("hex");
   const resultFor = (order: { requestHash: string; number: string; total: number; status: string; paymentMethod: CheckoutResult["paymentMethod"]; paymentStatus: CheckoutResult["paymentStatus"]; breakdown?: CheckoutQuote | null }): CheckoutResult => {
@@ -79,6 +80,12 @@ export async function placeTestOrder(input: unknown): Promise<CheckoutResult> {
         total: pricing.breakdown.total, breakdown: pricing.breakdown, invoiceSeller: pricing.seller, shippingGstRate: pricing.shippingRate,
         paymentMethod: data.paymentMethod, paymentStatus: data.paymentMethod === "dummy" ? "test_paid" : "pending",
       }], { session });
+      if (cartId) {
+        const purchased = { slug: { $in: data.lines.map((line) => line.slug) } };
+        await ShopCart.updateOne({ _id: cartId, lines: { $elemMatch: purchased } }, {
+          $pull: { lines: purchased }, $inc: { revision: 1 },
+        }, { session });
+      }
       return resultFor(order);
     });
   } catch (error) {

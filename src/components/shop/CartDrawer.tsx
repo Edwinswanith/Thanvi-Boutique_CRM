@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { PublishedPhoto as Image } from "./PublishedPhoto";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";

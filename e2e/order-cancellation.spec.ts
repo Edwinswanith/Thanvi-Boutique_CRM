@@ -30,6 +30,8 @@ test("a staff cancellation returns a COD order's piece to the shop", async ({ pa
   await invoice.click();
   await expect(page.getByRole("heading", { name: "Test invoice", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Print test invoice" })).toBeVisible();
+  await page.goto("/shop/bag");
+  await expect(page.getByText("Your bag is empty")).toBeVisible();
 
   await page.goto("/login");
   await page.getByLabel("Email").fill(E2E_USERS.owner.email);

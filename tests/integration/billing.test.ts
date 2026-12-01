@@ -4,8 +4,9 @@ import { Item } from "@/models/Item";
 import { Location } from "@/models/Location";
 import { verifyWebhookSignature, parsePaidEvent } from "@/server/payments/razorpay";
 import { createBinGrid } from "@/server/services/bins";
-import { applyRazorpayPayment, cancelInvoice, getInvoice, listInvoices } from "@/server/services/invoiceLifecycle";
+import { applyRazorpayPayment, cancelInvoice, getInvoice, listInvoicePage, listInvoices } from "@/server/services/invoiceLifecycle";
 import { createInvoice, previewInvoice } from "@/server/services/invoices";
+import { scanBillPiece } from "@/server/services/invoicePieces";
 import { receiveStock } from "@/server/services/receiving";
 import { getInvoiceSettings, listTaxRules, saveTaxRule, updateInvoiceSettings } from "@/server/services/taxSettings";
 import { createVendor } from "@/server/services/vendors";
@@ -37,7 +38,11 @@ describe("billing", () => {
     };
     const preview = await previewInvoice(sales, body);
     expect(preview.lines.map((l) => l.rate)).toEqual([5, 5]);
-    const inv = await createInvoice(sales, body);
+    await expect(scanBillPiece(sales, silk.codes[0], sh1Id)).resolves.toEqual({ code: silk.codes[0], name: "Silk saree", hsn: "5007", mrp: 1_050_000 });
+    await expect(createInvoice(sales, { ...body, expectedGrandTotal: preview.totals.grandTotal + 1 })).rejects.toMatchObject({ status: 409 });
+    expect(await Invoice.countDocuments()).toBe(0);
+    expect((await Item.findOne({ code: silk.codes[0] }).lean())?.status).toBe("available");
+    const inv = await createInvoice(sales, { ...body, expectedGrandTotal: preview.totals.grandTotal });
     expect(inv.number).toBe("SH1-00001");
     const saved = await getInvoice(sales, inv.id);
     expect(saved.status).toBe("closed");
@@ -46,6 +51,23 @@ describe("billing", () => {
     expect(saved.seller.gstin).toBe("33ABCDE1234F1Z5");
     expect(await Item.countDocuments({ code: { $in: [silk.codes[0], kurti.codes[0]] }, status: "sold" })).toBe(2);
     await expect(createInvoice(sales, body)).rejects.toThrow("sold");
+  });
+
+  it("pages invoices in stable order within the salesperson account and store", async () => {
+    const { sh1Id, sales, manager, silk } = await storeWithStock();
+    const first = await createInvoice(sales, { locationId: sh1Id, lines: [{ code: silk.codes[0] }], payment: { mode: "cash" } });
+    const { _id, ...record } = await Invoice.findById(first.id).lean().orFail();
+    void _id;
+    await Invoice.insertMany(Array.from({ length: 26 }, (_, i) => ({ ...record, number: "PAGINATION-" + i })));
+    await Invoice.create({ ...record, number: "OTHER-EMPLOYEE", salespersonId: manager.id });
+    const page1 = await listInvoicePage(sales);
+    const page2 = await listInvoicePage(sales, { page: 2 });
+    expect(page1).toMatchObject({ total: 27, page: 1, limit: 25 });
+    expect(page1.rows).toHaveLength(25);
+    expect(page2.rows).toHaveLength(2);
+    expect(new Set([...page1.rows, ...page2.rows].map((row) => row.id)).size).toBe(27);
+    expect((await listInvoicePage(sales, { q: "OTHER-EMPLOYEE" })).rows).toHaveLength(0);
+    expect((await listInvoicePage(manager, { q: "OTHER-EMPLOYEE" })).rows).toHaveLength(1);
   });
 
   it("uses IGST for an out-of-state B2B customer", async () => {
@@ -69,14 +91,18 @@ describe("billing", () => {
     await Invoice.updateOne({ _id: inv.id }, { $set: { "razorpay.linkId": "plink_1" } });
 
     const event = { linkId: "plink_1", paymentId: "pay_1", amountPaise: 1_050_000 };
-    expect(await applyRazorpayPayment(event)).toBe("applied");
+    const results = await Promise.all([applyRazorpayPayment(event), applyRazorpayPayment(event)]);
+    expect(results.sort()).toEqual(["applied", "duplicate"]);
     expect(await applyRazorpayPayment(event)).toBe("duplicate");
     expect(await applyRazorpayPayment({ ...event, linkId: "nope" })).toBe("unknown");
     expect((await getInvoice(sales, inv.id)).status).toBe("closed");
     expect((await Item.findOne({ code: silk.codes[0] }).lean())!.status).toBe("sold");
 
     const second = await createInvoice(sales, { locationId: sh1Id, lines: [{ code: kurti.codes[0] }], payment: { mode: "razorpay" } });
+    await Invoice.updateOne({ _id: second.id }, { $set: { "razorpay.linkId": "plink_2" } });
     await cancelInvoice(sales, second.id, "Customer left");
+    expect(await applyRazorpayPayment({ ...event, linkId: "plink_2", paymentId: "pay_2" })).toBe("ignored");
+    expect(await getInvoice(sales, second.id)).toMatchObject({ status: "cancelled", payments: [] });
     expect((await Item.findOne({ code: kurti.codes[0] }).lean())!.status).toBe("available");
     await expect(cancelInvoice(sales, inv.id, "x")).rejects.toThrow("credit note");
     expect((await listInvoices(sales)).length).toBe(2);

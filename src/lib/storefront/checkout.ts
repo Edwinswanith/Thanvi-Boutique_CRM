@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_QTY } from "./cart";
+import { MAX_CART_LINES, MAX_QTY } from "./cart";
 import { GST_STATES } from "@/lib/gst/states";
 
 export const checkoutQuoteSchema = z.object({
@@ -17,7 +17,7 @@ export const checkoutQuoteSchema = z.object({
     slug: z.string().regex(/^[a-z0-9-]{1,80}$/),
     quantity: z.number().int().min(1).max(MAX_QTY),
     unitPrice: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  })).min(1).max(50).refine((lines) => new Set(lines.map((line) => line.slug)).size === lines.length, "Duplicate product"),
+  })).min(1).max(MAX_CART_LINES).refine((lines) => new Set(lines.map((line) => line.slug)).size === lines.length, "Duplicate product"),
 });
 
 export const checkoutSchema = checkoutQuoteSchema.extend({

@@ -5,19 +5,21 @@ import { Modal } from "@/components/admin/Modal";
 import { api } from "@/lib/http";
 import type { UserView } from "@/server/services/users";
 
-export interface RoleOption { id: string; name: string; allLocations: boolean; assignable: boolean }
+export interface RoleOption { id: string; name: string; allLocations: boolean; assignable: boolean; vendor: boolean }
 export interface LocationOption { id: string; code: string; name: string }
+export interface SupplierOption extends LocationOption { active: boolean }
 
 interface Props {
   user: UserView | null;
   roles: RoleOption[];
   locations: LocationOption[];
+  suppliers?: SupplierOption[];
   isSelf: boolean;
   onClose: () => void;
   onSaved: (u: UserView) => void;
 }
 
-export function UserForm({ user, roles, locations, isSelf, onClose, onSaved }: Props) {
+export function UserForm({ user, roles, locations, suppliers, isSelf, onClose, onSaved }: Props) {
   const availableRoles = roles.filter((r) => r.assignable || r.id === user?.roleId);
   const [roleId, setRoleId] = useState(user?.roleId ?? availableRoles.find((r) => r.name === "Salesperson")?.id ?? availableRoles[0]?.id ?? "");
   const [locIds, setLocIds] = useState<Set<string>>(new Set(user?.locationIds ?? []));
@@ -44,6 +46,7 @@ export function UserForm({ user, roles, locations, isSelf, onClose, onSaved }: P
       phone: f.get("phone"),
       roleId,
       locationIds: role?.allLocations ? [] : [...locIds],
+      ...(role?.vendor && suppliers ? { vendorId: String(f.get("vendorId") ?? "") || null } : {}),
       ...(password ? { password } : {}),
     };
     setBusy(true);
@@ -90,7 +93,20 @@ export function UserForm({ user, roles, locations, isSelf, onClose, onSaved }: P
           {isSelf && <p className="mt-1 text-xs text-ink-soft">You can&apos;t change your own role.</p>}
         </div>
 
-        {role && !role.allLocations && (
+        {role?.vendor && suppliers && (
+          <div>
+            <label className="label" htmlFor="u-supplier">Supplier account</label>
+            <select id="u-supplier" name="vendorId" className="field" defaultValue={user?.vendorId ?? ""}>
+              <option value="">Unassigned</option>
+              {suppliers.map((supplier) => (
+                <option key={supplier.id} value={supplier.id} disabled={!supplier.active}>
+                  {supplier.code} · {supplier.name}{supplier.active ? "" : " (inactive)"}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {role && !role.vendor && !role.allLocations && (
           <fieldset>
             <legend className="label">Works at</legend>
             <div className="flex flex-wrap gap-2">

@@ -1,104 +1,113 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { addLine, cartCount, cartSubtotal, parseCart, refreshLines, removeLine, setQty, type CartItem, type CartLine } from "@/lib/storefront/cart";
-
-const STORAGE_KEY = "tb_bag_v2";
+import { api } from "@/lib/http";
+import { cartCount, cartSubtotal, type CartAction, type CartLine, type CartSnapshot } from "@/lib/storefront/cart";
 
 interface CartState {
   lines: CartLine[];
   count: number;
   subtotal: number;
   ready: boolean;
-  /** Increments on every add, so the bag icon can replay its bump animation. */
+  error: string;
+  removed: string[];
   bumpKey: number;
   drawerOpen: boolean;
   lastAdded: string | null;
-  add: (item: CartItem, opts?: { openDrawer?: boolean; onlyIfMissing?: boolean }) => void;
-  update: (slug: string, qty: number) => void;
-  remove: (slug: string) => void;
+  add: (slug: string, opts?: { openDrawer?: boolean; onlyIfMissing?: boolean }) => Promise<boolean>;
+  changeQuantity: (slug: string, delta: -1 | 1) => Promise<boolean>;
+  remove: (slug: string) => Promise<boolean>;
   closeDrawer: () => void;
-  /** Re-checks prices/availability against the live site. Returns titles removed. */
-  refresh: () => Promise<string[]>;
+  refresh: () => Promise<void>;
 }
 
 const CartContext = createContext<CartState | null>(null);
 
-function readStored(): CartLine[] {
-  try {
-    return parseCart(window.localStorage.getItem(STORAGE_KEY));
-  } catch {
-    return [];
-  }
+function requestCart(action: CartAction) {
+  return api<CartSnapshot>("/api/shop/cart", { method: "POST", body: action });
 }
 
-function writeStored(lines: CartLine[]): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(lines));
-  } catch {
-    /* storage blocked (private mode): the bag still works for this visit */
-  }
-}
-
-/** Bag kept in the browser. Phase 3 adds a server cart with stock reservation. */
 export function CartProvider({ children }: { children: React.ReactNode }) {
-  const [lines, setLines] = useState<CartLine[]>([]);
-  const currentLines = useRef<CartLine[]>([]);
-  const refreshVersion = useRef(0);
-  const [ready, setReady] = useState(false);
+  const [cart, setCart] = useState<CartSnapshot | null>(null);
+  const [error, setError] = useState("");
   const [bumpKey, setBumpKey] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [lastAdded, setLastAdded] = useState<string | null>(null);
+  const writes = useRef<Promise<unknown>>(Promise.resolve());
+  const reads = useRef(Promise.resolve());
+  const pathname = usePathname();
+  const cartPage = pathname === "/shop/bag" || pathname === "/shop/checkout" ? pathname : null;
+  const previousPage = useRef<string | null | undefined>(undefined);
+
+  const refresh = useCallback(() => {
+    const pendingWrites = writes.current;
+    const read = reads.current.then(async () => {
+      await pendingWrites;
+      try {
+        const fresh = await requestCart({ action: "refresh" });
+        if (reads.current !== read || writes.current !== pendingWrites) return;
+        setCart(fresh);
+        setError("");
+      } catch (error) {
+        if (reads.current !== read || writes.current !== pendingWrites) return;
+        setError(error instanceof Error ? error.message : "Could not load your bag.");
+      }
+    });
+    reads.current = read;
+    return read;
+  }, []);
 
   useEffect(() => {
-    currentLines.current = readStored();
-    setLines(currentLines.current);
-    setReady(true);
+    const initial = previousPage.current === undefined;
+    if (previousPage.current === cartPage) return;
+    previousPage.current = cartPage;
+    if (initial || cartPage) void refresh();
+  }, [cartPage, refresh]);
+
+  const change = useCallback((action: CartAction) => {
+    // Keep rapid clicks in order while allowing a background refresh to finish independently.
+    const save = writes.current.then(async () => {
+      setError("");
+      try {
+        setCart(await requestCart(action));
+        return true;
+      } catch (error) {
+        setError(error instanceof Error ? error.message : "Could not update your bag.");
+        return false;
+      }
+    });
+    writes.current = save;
+    return save;
   }, []);
 
-  const commit = useCallback((next: (prev: CartLine[]) => CartLine[]) => {
-    const updated = next(currentLines.current);
-    currentLines.current = updated;
-    writeStored(updated);
-    setLines(updated);
-  }, []);
+  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
-  const refresh = useCallback(async (): Promise<string[]> => {
-    const version = ++refreshVersion.current;
-    const requested = new Set(currentLines.current.slice(0, 50).map((line) => line.slug));
-    if (!requested.size) return [];
-    const res = await fetch(`/api/shop/products?slugs=${encodeURIComponent([...requested].join(","))}`).catch(() => null);
-    const json = (await res?.json().catch(() => null)) as { success?: boolean; data?: CartItem[] } | null;
-    if (version !== refreshVersion.current || !json?.success || !json.data) return [];
-    const { lines: fresh, removed } = refreshLines(currentLines.current.filter((line) => requested.has(line.slug)), json.data);
-    const bySlug = new Map(fresh.map((line) => [line.slug, line]));
-    commit((prev) => prev.flatMap((line) => {
-      if (!requested.has(line.slug)) return [line];
-      const updated = bySlug.get(line.slug);
-      return updated ? [updated] : [];
-    }));
-    return removed;
-  }, [commit]);
-
-  const value = useMemo<CartState>(() => ({
-    lines,
-    count: cartCount(lines),
-    subtotal: cartSubtotal(lines),
-    ready,
-    bumpKey,
-    drawerOpen,
-    lastAdded,
-    add: (item, opts) => {
-      commit((prev) => opts?.onlyIfMissing && prev.some((line) => line.slug === item.slug) ? prev : addLine(prev, item));
-      setBumpKey((k) => k + 1);
-      setLastAdded(item.slug);
-      if (opts?.openDrawer !== false) setDrawerOpen(true);
-    },
-    update: (slug, qty) => commit((prev) => setQty(prev, slug, qty)),
-    remove: (slug) => commit((prev) => removeLine(prev, slug)),
-    closeDrawer: () => setDrawerOpen(false),
-    refresh,
-  }), [lines, ready, bumpKey, drawerOpen, lastAdded, commit, refresh]);
+  const value = useMemo<CartState>(() => {
+    const lines = cart?.lines ?? [];
+    return {
+      lines,
+      count: cartCount(lines),
+      subtotal: cartSubtotal(lines),
+      ready: cart !== null,
+      error,
+      removed: cart?.removed ?? [],
+      bumpKey,
+      drawerOpen,
+      lastAdded,
+      add: async (slug, opts) => {
+        if (!await change({ action: "add", slug, onlyIfMissing: opts?.onlyIfMissing })) return false;
+        setBumpKey((k) => k + 1);
+        setLastAdded(slug);
+        if (opts?.openDrawer !== false) setDrawerOpen(true);
+        return true;
+      },
+      changeQuantity: (slug, delta) => change({ action: "changeQuantity", slug, delta }),
+      remove: (slug) => change({ action: "remove", slug }),
+      closeDrawer,
+      refresh,
+    };
+  }, [cart, error, bumpKey, drawerOpen, lastAdded, change, closeDrawer, refresh]);
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }

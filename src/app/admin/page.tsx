@@ -2,17 +2,19 @@
 import Link from "next/link";
 import { adminWorkspaces } from "@/components/admin/nav";
 import { PageHeader } from "@/components/admin/PageHeader";
-import { istDay } from "@/lib/analytics/periods";
+import { ContentEditorHome } from "@/components/admin/catalog/ContentEditorHome";
+import { DashboardActivityPanel } from "@/components/admin/dashboard/DashboardActivityPanel";
+import { VendorHome } from "@/components/admin/vendor/VendorHome";
 import { formatINR } from "@/lib/money";
 import { isOwnerAdmin } from "@/lib/rbac/permissions";
-import { can, canAccessLocation, type Actor } from "@/server/actor";
+import { can, type Actor } from "@/server/actor";
 import { pageActor } from "@/server/page";
-import { salesOverview } from "@/server/services/analytics";
+import { dashboardSales } from "@/server/services/analytics";
+import { getCatalogWorkspace } from "@/server/services/catalog";
+import { getDashboardActivity } from "@/server/services/dashboardActivity";
 import { myLocations } from "@/server/services/myLocations";
 import { payablesSummary } from "@/server/services/payables";
-import { stockSummary } from "@/server/services/stock";
-import { listStockCounts } from "@/server/services/stockCounts";
-import { listTransfers } from "@/server/services/transfers";
+import { pendingCountReviews } from "@/server/services/stockCounts";
 
 export const metadata: Metadata = { title: "Home" };
 
@@ -50,8 +52,9 @@ function SetupDesk({ actor }: { actor: Actor }) {
 export default async function AdminHome({ searchParams }: { searchParams: Promise<{ location?: string }> }) {
   const { actor } = await pageActor();
   if (actor.role.isSystem) return <SetupDesk actor={actor} />;
-  if (actor.role.slug === "vendor") {
-    return <PageHeader title="Vendor access" description="Contact the boutique team for updates on your deliveries and payments." />;
+  if (actor.role.slug === "vendor") return <VendorHome actor={actor} />;
+  if (actor.role.slug === "content-editor" && can(actor, "catalog.view")) {
+    return <ContentEditorHome {...await getCatalogWorkspace(actor)} />;
   }
 
   const [locations, params] = await Promise.all([myLocations(actor), searchParams]);
@@ -67,25 +70,12 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
     ? { title: receiving ? "Godown receiving" : "Godown distribution", description: receiving ? "Receive vendor stock, print labels and send pieces to the next location." : "Scan incoming pieces, then send stock to shops or WEB." }
     : { title: "Home", description: "Open a workspace to start your assigned work." });
 
-  const [transfers, stockRows, sales, payables, counts] = await Promise.all([
-    can(actor, "transfers.view") ? listTransfers(actor) : [],
-    can(actor, "inventory.view") && actor.role.slug !== "salesperson" ? stockSummary(actor) : [],
-    can(actor, "dashboard.view") ? salesOverview(actor, { range: "30d", locationId: selected?.id }) : null,
+  const [activity, sales, payables, countReviews] = await Promise.all([
+    getDashboardActivity(actor, selected?.id),
+    can(actor, "dashboard.view") ? dashboardSales(actor, selected?.id) : null,
     can(actor, "payables.view") ? payablesSummary(actor) : null,
-    can(actor, "counts.view") ? listStockCounts(actor) : [],
+    can(actor, "counts.view") && can(actor, "counts.approve") ? pendingCountReviews(actor, selected?.id) : [],
   ]);
-
-  const tasks = transfers.flatMap((transfer) => {
-    const at = (id: string) => canAccessLocation(actor, id) && (!selected || selected.id === id);
-    const source = at(transfer.from.id);
-    const destination = at(transfer.to.id);
-    const label = transfer.status === "requested" && source && can(actor, "transfers.approve") ? "Approve request"
-      : transfer.status === "approved" && source && can(actor, "transfers.edit") ? "Dispatch"
-      : transfer.status === "in_transit" && destination && can(actor, "transfers.edit") ? "Receive transfer"
-      : (source || destination) && (transfer.shortCodes.length > 0 || transfer.excessCodes.length > 0) && can(actor, "counts.approve") ? "Review difference"
-      : null;
-    return label ? [{ transfer, label }] : [];
-  });
 
   const actions: ActionLink[] = [];
   if (actor.role.slug === "salesperson" && has("/admin/billing")) actions.push({ href: linkAt("/admin/billing"), label: "New bill" });
@@ -95,11 +85,10 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
   if (receiving && (actor.role.slug === "godown-staff" || isOwnerAdmin(actor.role))) actions.push({ href: linkAt("/admin/inventory/receive"), label: "Receive vendor stock" });
   if (has("/admin/transfers") && actor.role.slug === "godown-staff") {
     actions.push({ href: linkAt("/admin/transfers?queue=incoming"), label: "Incoming transfers" });
-    if (locations.length > 0 && can(actor, "transfers.create") && can(actor, "transfers.edit")) {
+    if (locations.length > 0 && can(actor, "transfers.direct")) {
       actions.push({ href: linkAt("/admin/transfers?mode=direct"), label: "Send stock" });
     }
   }
-  if (has("/admin/catalog") && actor.role.slug === "content-editor") actions.push({ href: "/admin/catalog", label: "Open catalog" });
   if (has("/admin/billing/invoices") && actor.role.slug === "salesperson") actions.push({ href: "/admin/billing/invoices", label: "My invoices" });
   if (has("/admin/inventory")) actions.push({ href: linkAt("/admin/inventory"), label: "Find item" });
   if (has("/admin/inventory/counts") && can(actor, "counts.create") && !isOwnerAdmin(actor.role)) {
@@ -111,16 +100,10 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
   if (has("/admin/reports")) actions.push({ href: "/admin/reports", label: "View reports" });
   if (!actions.length) actions.push(...groups.filter((group) => group.label !== "Home").map((group) => group.tabs[0]));
 
-  const rows = selected ? stockRows.filter((row) => row.locationId === selected.id) : stockRows;
-  const countReviews = can(actor, "counts.approve") ? counts.filter((count) => count.status === "review" && (!selected || selected.id === count.locationId)) : [];
-  const available = rows.reduce((sum, row) => sum + row.counts.available, 0);
-  const transit = rows.reduce((sum, row) => sum + row.counts.in_transit, 0);
-  const today = sales ? istDay(new Date(sales.generatedAt)) : "";
-  const todaySales = sales?.daily.find((day) => day.date === today)?.amount ?? 0;
-  const metrics = [
-    ...(rows.length ? [{ label: "Available pieces", value: available }, { label: "Pieces in transit", value: transit }] : []),
-    ...(sales ? [{ label: "Sales today", value: formatINR(todaySales) }, { label: "Sales in 30 days", value: formatINR(sales.kpis.revenue.value) }] : []),
-  ];
+  const salesMetrics = sales ? [
+    { label: "Sales today", value: formatINR(sales.today) },
+    { label: "Sales in 30 days", value: formatINR(sales.revenue) },
+  ] : [];
 
   return (
     <>
@@ -138,47 +121,22 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
         )}
       </div>
       {actions.length > 0 && <ActionPanel primary={actions[0]} secondary={actions.slice(1)} />}
-      {can(actor, "transfers.view") && (
-        <section aria-labelledby="pending-transfers" className="mb-8">
-          <div className="mb-3 flex items-baseline justify-between gap-4">
-            <h2 id="pending-transfers" className="display text-xl">Transfers to act on</h2>
-            {tasks.length > 5 && <Link href={linkAt("/admin/transfers")} className="text-sm underline">View all {tasks.length}</Link>}
-          </div>
-          <div className="panel divide-y divide-line">
-            {tasks.slice(0, 5).map(({ transfer, label }) => (
-              <Link key={transfer.id} href={"/admin/transfers/" + transfer.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm hover:bg-gold-wash/35">
-                <span><strong>{transfer.ref}</strong> · {transfer.from.name} → {transfer.to.name}</span>
-                <span className="font-semibold text-ink">{label}</span>
-              </Link>
-            ))}
-            {tasks.length === 0 && <p className="px-5 py-4 text-sm text-ink-soft">You’re up to date on transfers.</p>}
-          </div>
-        </section>
-      )}
-      {countReviews.length > 0 && (
-        <section aria-labelledby="pending-counts" className="mb-8">
-          <h2 id="pending-counts" className="display mb-3 text-xl">Stock counts to review</h2>
-          <div className="panel divide-y divide-line">
-            {countReviews.slice(0, 5).map((count) => (
-              <Link key={count.id} href={"/admin/inventory/counts/" + count.id} className="flex flex-wrap justify-between gap-2 px-5 py-3 text-sm hover:bg-gold-wash/35">
-                <span><strong>{count.reference}</strong> · {count.locationName}</span>
-                <span>{count.differences} differences</span>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
-      {sales?.hasDemo && <p className="mb-2 text-xs text-ink-soft">Includes sample sales.</p>}
-      {metrics.length > 0 && (
-        <dl className={`mb-8 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line ${metrics.length > 2 ? "sm:grid-cols-4" : ""}`}>
-          {metrics.map(({ label, value }) => (
-            <div key={label} className="bg-card px-5 py-4">
-              <dt className="text-sm text-ink-soft">{label}</dt>
-              <dd className="display mt-1 text-2xl">{value}</dd>
+      <DashboardActivityPanel initial={activity} locationId={selected?.id} salesMetrics={salesMetrics}>
+        {countReviews.length > 0 && (
+          <section aria-labelledby="pending-counts" className="mb-8">
+            <h2 id="pending-counts" className="display mb-3 text-xl">Stock counts to review</h2>
+            <div className="panel divide-y divide-line">
+              {countReviews.map((count) => (
+                <Link key={count.id} href={"/admin/inventory/counts/" + count.id} className="flex flex-wrap justify-between gap-2 px-5 py-3 text-sm hover:bg-gold-wash/35">
+                  <span><strong>{count.reference}</strong> · {count.locationName}</span>
+                  <span>{count.differences} differences</span>
+                </Link>
+              ))}
             </div>
-          ))}
-        </dl>
-      )}
+          </section>
+        )}
+        {sales?.hasDemo && <p className="mb-2 text-xs text-ink-soft">Includes sample sales.</p>}
+      </DashboardActivityPanel>
       {sales?.websiteOrders && has("/admin/orders") && (
         <section className="panel mb-6 p-5">
           <h2 className="display text-xl">Website orders</h2>

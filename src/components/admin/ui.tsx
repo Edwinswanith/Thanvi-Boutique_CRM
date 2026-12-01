@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useRef, useState, type KeyboardEvent } from "react";
 import { activeItem, type NavItem } from "./nav";
 
 const STATUS_STYLE: Record<string, string> = {
@@ -24,62 +23,11 @@ const STATUS_STYLE: Record<string, string> = {
   missing: "bg-madder-wash text-madder",
 };
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, label }: { status: string; label?: string }) {
   return (
     <span className={`inline-block rounded px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${STATUS_STYLE[status] ?? "bg-ink/10 text-ink"}`}>
-      {status.replace("_", " ")}
+      {label ?? status.replace("_", " ")}
     </span>
-  );
-}
-
-interface ScanInputProps {
-  onScan: (code: string) => void | Promise<void>;
-  placeholder?: string;
-  label?: string;
-  autoFocus?: boolean;
-  disabled?: boolean;
-}
-
-/**
- * Text box that works with USB/Bluetooth barcode scanners: they "type" the code
- * and press Enter. Clears and refocuses after each scan so staff can scan in a row.
- */
-export function ScanInput({ onScan, placeholder = "Scan or type a code", label = "Scan", autoFocus, disabled }: ScanInputProps) {
-  const [value, setValue] = useState("");
-  const ref = useRef<HTMLInputElement>(null);
-  async function submit() {
-    const code = value.trim().toUpperCase();
-    if (!code) return;
-    setValue("");
-    await onScan(code);
-    ref.current?.focus();
-  }
-  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      void submit();
-    }
-  };
-  return (
-    <div className="flex gap-2">
-      <div className="min-w-0 flex-1">
-        <input
-          ref={ref}
-          aria-label={label}
-          className="field code uppercase"
-          placeholder={placeholder}
-          value={value}
-          autoFocus={autoFocus}
-          disabled={disabled}
-          autoComplete="off"
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={onKey}
-        />
-      </div>
-      <button type="button" className="btn btn-primary" disabled={disabled || !value.trim()} onClick={() => void submit()}>
-        {label}
-      </button>
-    </div>
   );
 }
 

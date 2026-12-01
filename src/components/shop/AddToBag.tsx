@@ -8,24 +8,6 @@ import { useCart } from "./CartProvider";
 
 type Phase = "idle" | "adding" | "added";
 
-function useAddFlow(item: CartItem) {
-  const { add, ready } = useCart();
-  const [phase, setPhase] = useState<Phase>("idle");
-  const timers = useRef<number[]>([]);
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
-
-  function addToBag() {
-    if (phase !== "idle") return;
-    setPhase("adding");
-    timers.current.push(window.setTimeout(() => {
-      add(item);
-      setPhase("added");
-      timers.current.push(window.setTimeout(() => setPhase("idle"), 1800));
-    }, 320));
-  }
-  return { phase, ready, addToBag, add };
-}
-
 function AddLabel({ phase }: { phase: Phase }) {
   if (phase === "adding") return <><span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden /> ADDING</>;
   if (phase === "added") return (
@@ -39,7 +21,8 @@ function AddLabel({ phase }: { phase: Phase }) {
 
 export function AddToBag({ item }: { item: CartItem }) {
   const router = useRouter();
-  const { phase, ready, addToBag, add } = useAddFlow(item);
+  const { add, ready } = useCart();
+  const [phase, setPhase] = useState<Phase>("idle");
   const sentinel = useRef<HTMLDivElement>(null);
   const [showBar, setShowBar] = useState(false);
 
@@ -51,9 +34,24 @@ export function AddToBag({ item }: { item: CartItem }) {
     return () => io.disconnect();
   }, []);
 
-  function buyNow() {
-    add(item, { openDrawer: false, onlyIfMissing: true });
-    router.push("/shop/bag");
+  useEffect(() => {
+    if (phase !== "added") return;
+    const timer = window.setTimeout(() => setPhase("idle"), 1800);
+    return () => clearTimeout(timer);
+  }, [phase]);
+
+  async function addToBag() {
+    if (phase !== "idle") return;
+    setPhase("adding");
+    setPhase(await add(item.slug) ? "added" : "idle");
+  }
+
+  async function buyNow() {
+    if (phase === "adding") return;
+    setPhase("adding");
+    const saved = await add(item.slug, { openDrawer: false, onlyIfMissing: true });
+    setPhase("idle");
+    if (saved) router.push("/shop/bag");
   }
 
   if (item.availableQuantity === 0) return <p className="font-semibold">Sold out</p>;
@@ -61,11 +59,11 @@ export function AddToBag({ item }: { item: CartItem }) {
   return (
     <>
       <div ref={sentinel} className="grid gap-3 sm:grid-cols-2">
-        <button type="button" disabled={!ready} onClick={addToBag} aria-live="polite"
+        <button type="button" disabled={!ready || phase !== "idle"} onClick={addToBag} aria-live="polite"
           className={`btn py-3.5 tracking-[0.14em] transition-colors duration-300 ${phase === "added" ? "bg-leaf text-white" : "btn-primary"}`}>
           <AddLabel phase={phase} />
         </button>
-        <button type="button" disabled={!ready} onClick={buyNow} className="btn btn-gold py-3.5 tracking-[0.14em]">BUY NOW</button>
+        <button type="button" disabled={!ready || phase === "adding"} onClick={buyNow} className="btn btn-gold py-3.5 tracking-[0.14em]">BUY NOW</button>
       </div>
 
       <div aria-hidden={!showBar}
@@ -75,7 +73,7 @@ export function AddToBag({ item }: { item: CartItem }) {
             <p className="truncate text-sm">{item.title}</p>
             <p className="text-sm font-semibold">{formatPrice(item.price)}</p>
           </div>
-          <button type="button" tabIndex={showBar ? 0 : -1} disabled={!ready} onClick={addToBag}
+          <button type="button" tabIndex={showBar ? 0 : -1} disabled={!ready || phase !== "idle"} onClick={addToBag}
             className={`btn shrink-0 px-5 py-3 text-xs tracking-[0.14em] ${phase === "added" ? "bg-leaf text-white" : "btn-primary"}`}>
             <AddLabel phase={phase} />
           </button>

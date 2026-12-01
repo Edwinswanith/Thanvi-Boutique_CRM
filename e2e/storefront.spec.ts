@@ -22,6 +22,8 @@ test("shopper browses silk, adds a saree to the bag and sees the subtotal", asyn
   await page.getByRole("button", { name: "BUY NOW" }).click();
   await expect(page).toHaveURL(/\/shop\/bag$/);
   await expect(page.getByTestId("bag-subtotal")).toHaveText("₹3,450");
+  await page.reload();
+  await expect(page.getByTestId("bag-subtotal")).toHaveText("₹3,450");
 
   await page.getByRole("button", { name: "One more Pochampally Pattu Saree" }).click();
   await expect(page.getByTestId("bag-subtotal")).toHaveText("₹6,900");
@@ -46,24 +48,37 @@ test("the shop is public and unknown sarees 404", async ({ page }) => {
   await expect(page).toHaveURL(/\/shop\/bag$/);
 });
 
-test("a delayed stock refresh keeps a removed product out of the bag", async ({ page }) => {
+test("a delayed stock refresh keeps a removed product out of the bag", async ({ page, baseURL }) => {
   const slugs = ["pochampally-pattu-cadet-grey", "kota-cotton-forest-green"];
-  const response = await page.request.get(`/api/shop/products?slugs=${slugs.join(",")}`);
-  const { data } = await response.json();
-  const items = slugs.map((slug) => ({ ...data.find((item: { slug: string }) => item.slug === slug), qty: 1 }));
-  await page.addInitScript((lines) => localStorage.setItem("tb_bag_v2", JSON.stringify(lines)), items);
+  for (const slug of slugs) {
+    const added = await page.request.post("/api/shop/cart", { headers: { origin: baseURL! }, data: { action: "add", slug } });
+    expect(added.ok()).toBe(true);
+  }
+  await page.goto("/shop/sarees");
+  await expect(page.getByTestId("bag-count")).toHaveText("2");
 
   let release!: () => void;
   const wait = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/api/shop/products?**", async (route) => {
+  let captured!: () => void;
+  const capturedRefresh = new Promise<void>((resolve) => { captured = resolve; });
+  await page.route("**/api/shop/cart", async (route) => {
+    if (route.request().postDataJSON().action !== "refresh") return route.continue();
+    const response = await route.fetch();
+    captured();
     await wait;
-    await route.fulfill({ json: { success: true, data: [items[0], { ...items[1], title: "Refreshed Kota saree" }] } });
+    await route.fulfill({ response });
   });
-  await page.goto("/shop/bag");
-  const removed = page.getByRole("listitem").filter({ hasText: items[0].title });
-  await removed.getByRole("button", { name: "Remove", exact: true }).click();
+  await page.getByRole("link", { name: "Bag, 2 items" }).click();
+  await capturedRefresh;
+  const removed = page.getByRole("listitem").filter({ hasText: "Pochampally Pattu Saree" });
+  try {
+    await removed.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(removed).toHaveCount(0);
+  } finally {
+    release();
+  }
   await expect(removed).toHaveCount(0);
-  release();
-  await expect(page.getByText("Refreshed Kota saree", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("list", { name: "Bag items" }).getByRole("listitem")).toHaveCount(1);
   await expect(removed).toHaveCount(0);
 });

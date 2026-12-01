@@ -4,12 +4,13 @@ import { Location } from "@/models/Location";
 import { Product } from "@/models/Product";
 import { WebListing } from "@/models/WebListing";
 import { StockMovement } from "@/models/StockMovement";
+import { Transfer } from "@/models/Transfer";
 import type { Actor } from "@/server/actor";
 import { createBin, createBinGrid, listBins } from "@/server/services/bins";
 import { itemHistory, lookupItem, moveItemToBin } from "@/server/services/items";
 import { receiveStock } from "@/server/services/receiving";
 import { listProducts, stockSummary } from "@/server/services/stock";
-import { approveStockCount, getStockCount, saveStockCount, startStockCount } from "@/server/services/stockCounts";
+import { approveStockCount, getStockCount, saveStockCount, startStockCount, validateStockCountScan } from "@/server/services/stockCounts";
 import { getPublishedBySlug } from "@/server/services/storefront";
 import {
   approveTransfer,
@@ -87,6 +88,32 @@ describe("receiving", () => {
 });
 
 describe("stock counts", () => {
+  it("checks draft scan scope and records discrepancies for review without moving inventory", async () => {
+    const { owner, godown, manager, gd1, sh1, receipt, vendor, bins } = await scenario();
+    const [expected, otherBin, found] = receipt.codes;
+    const shop = await receiveStock(owner, { vendorId: vendor.id, locationId: sh1, existingSku: receipt.sku, quantity: 1 });
+    await moveItemToBin(godown, otherBin, { binId: bins[1].id });
+    await Item.updateOne({ code: found }, { $set: { status: "missing", missingFrom: "available" } });
+    const { id } = await startStockCount(godown, { locationId: gd1, sku: receipt.sku, binCode: bins[0].code });
+    const { version } = await getStockCount(godown, id);
+    const scan = (code: string) => validateStockCountScan(godown, id, { code, version });
+    await expect(scan(expected.toLowerCase())).resolves.toMatchObject({ code: expected, kind: "counted" });
+    await expect(scan(found)).resolves.toMatchObject({ kind: "found" });
+    await expect(scan(otherBin)).resolves.toMatchObject({ kind: "unexpected", message: expect.stringContaining("selected bin") });
+    await expect(scan(shop.codes[0])).resolves.toMatchObject({ kind: "unexpected", message: expect.stringContaining("another location") });
+    await expect(scan("UNKNOWN-001")).resolves.toMatchObject({ kind: "unexpected", message: expect.stringContaining("not found") });
+    await expect(scan("INVALID?001")).rejects.toThrow("Invalid barcode");
+    await expect(validateStockCountScan(manager, id, { code: expected, version })).rejects.toMatchObject({ status: 404 });
+    expect(await getStockCount(godown, id)).toMatchObject({ scannedCodes: [], version });
+    const codes = [expected, found, otherBin, shop.codes[0], "UNKNOWN-001"];
+    const saved = await saveStockCount(godown, id, { codes, version });
+    expect(saved.scansOutsideSnapshot).toEqual(codes.slice(1));
+    await expect(scan(expected)).rejects.toMatchObject({ status: 409 });
+    const submitted = await saveStockCount(godown, id, { codes, version: saved.version, finish: true, reason: "Observed on shelf" });
+    expect(submitted).toMatchObject({ status: "review", missingCodes: [], foundCodes: [found], unexpectedCodes: codes.slice(2) });
+    expect(await StockMovement.countDocuments({ type: "adjustment" })).toBe(0);
+  });
+
   it("posts missing and found pieces once with the original barcode and scope", async () => {
     const { owner, godown, manager, gd1, receipt } = await scenario();
     const [first, second, third] = receipt.codes;
@@ -174,14 +201,14 @@ describe("stock request → dispatch → receive", () => {
     expect(await Item.countDocuments({ locationId: sh1, status: "available" })).toBe(2);
   });
 
-  it("moves stock exactly and records short and excess pieces", async () => {
+  it("moves stock exactly, records confirmed shortages and preserves historical excess codes", async () => {
     const { godown, manager, owner, gd1, sh1 } = await scenario();
     const req = await createTransfer(manager, { fromLocationId: gd1, toLocationId: sh1, lines: [{ sku: "TB1000", qty: 2 }] });
     expect(req.status).toBe("requested");
     expect(req.ref).toBe("TR-00001");
     await expect(dispatchTransfer(godown, req.id, { codes: ["TB1000-001"] })).rejects.toThrow("approved");
-    await expect(approveTransfer(manager, req.id)).rejects.toThrow("access");
-    await approveTransfer(godown, req.id);
+    await expect(approveTransfer(manager, req.id)).rejects.toMatchObject({ status: 403 });
+    await approveTransfer(owner, req.id);
 
     const sent = await dispatchTransfer(godown, req.id, { codes: ["TB1000-001", "TB1000-002"] });
     expect(sent.status).toBe("in_transit");
@@ -193,12 +220,16 @@ describe("stock request → dispatch → receive", () => {
     const sh1Bin = await createBin(manager, { locationId: sh1, code: "DISPLAY-1" });
     const partial = await receiveTransfer(manager, req.id, { codes: ["TB1000-001"], binId: sh1Bin.id });
     expect(partial.status).toBe("in_transit");
-    const done = await receiveTransfer(manager, req.id, { codes: ["ZZ-999"], final: true });
+    await Transfer.updateOne({ _id: req.id }, { $set: { excessCodes: ["ZZ-999"] } });
+    const done = await receiveTransfer(manager, req.id, { final: true, missingCodes: ["TB1000-002"], reason: "fewer_arrived" });
     expect(done.status).toBe("received");
     expect(done.shortCodes).toEqual(["TB1000-002"]);
     expect(done.excessCodes).toEqual(["ZZ-999"]);
+    const [shopStock] = await stockSummary(manager, sh1);
+    expect(shopStock.counts).toMatchObject({ available: 1, in_transit: 0 });
+    expect((await lookupItem(manager, "TB1000-002")).status).toBe("in_transit");
     expect((await lookupItem(manager, "TB1000-001")).bin?.code).toBe("DISPLAY-1");
-    expect((await itemHistory(manager, "TB1000-001")).map((h) => h.type)).toEqual(["receive", "dispatch", "transfer_receive"]);
+    expect((await itemHistory(manager, "TB1000-001")).map((h) => h.type)).toEqual(["receive", "reserve", "dispatch", "transfer_receive"]);
   });
 
   it("never dispatches the same piece twice and supports direct transfers and cancel", async () => {
@@ -212,7 +243,7 @@ describe("stock request → dispatch → receive", () => {
     await cancelTransfer(godown, b.id);
     await expect(cancelTransfer(godown, a.id)).rejects.toThrow();
     expect((await listTransfers(manager)).length).toBe(2);
-    await expect(createTransfer(manager, { fromLocationId: gd1, toLocationId: sh1 })).rejects.toThrow("at least one line");
+    await expect(createTransfer(manager, { fromLocationId: gd1, toLocationId: sh1 })).rejects.toThrow("at least one product");
     await expect(createTransfer(manager, { fromLocationId: sh1, toLocationId: sh1, lines: [{ qty: 1 }] })).rejects.toThrow("differ");
   });
 });
@@ -223,7 +254,8 @@ describe("closing a transfer with nothing scanned", () => {
     const t = await createTransfer(godown, { fromLocationId: gd1, toLocationId: sh1, direct: true });
     await dispatchTransfer(godown, t.id, { codes: ["TB1000-001", "TB1000-002"] });
     await expect(receiveTransfer(manager, t.id, { codes: [] })).rejects.toThrow("at least one");
-    const closed = await receiveTransfer(manager, t.id, { final: true });
+    await expect(receiveTransfer(manager, t.id, { final: true })).rejects.toThrow("Confirm the missing barcodes");
+    const closed = await receiveTransfer(manager, t.id, { final: true, missingCodes: ["TB1000-001", "TB1000-002"], reason: "fewer_arrived" });
     expect(closed.status).toBe("received");
     expect(closed.shortCodes).toEqual(["TB1000-001", "TB1000-002"]);
   });

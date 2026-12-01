@@ -4,7 +4,7 @@ import { Product } from "@/models/Product";
 import { Item } from "@/models/Item";
 import { Location } from "@/models/Location";
 import { Vendor } from "@/models/Vendor";
-import { getListingEditor, listCatalog, saveListing, setPublished } from "@/server/services/catalog";
+import { getCatalogWorkspace, getListingEditor, listCatalog, saveListing, setPublished } from "@/server/services/catalog";
 import { savePhoto } from "@/server/services/files";
 import { createTransfer, dispatchTransfer, receiveTransfer } from "@/server/services/transfers";
 import { getPublishedBySlug, isPublishedPhoto, listPublished, liveCollections, publishedBySlugs, relatedPublished } from "@/server/services/storefront";
@@ -35,30 +35,38 @@ function content(overrides: Record<string, unknown> = {}) {
 }
 
 describe("roles", () => {
-  it("Content Editor manages the catalog but sees no stock or sales; Super Admin can't touch it", async () => {
+  it("allows catalog editing and protects inventory, transfers, vendor payments and sales", async () => {
     const editor = await actorWithRole("content-editor");
     expect(hasPermission(editor.role, "catalog.approve")).toBe(true);
     expect(hasPermission(editor.role, "inventory.view")).toBe(false);
+    expect(hasPermission(editor.role, "inventory.edit")).toBe(false);
+    expect(hasPermission(editor.role, "transfers.view")).toBe(false);
+    expect(hasPermission(editor.role, "transfers.receive_web")).toBe(false);
+    expect(hasPermission(editor.role, "payables.view")).toBe(false);
+    expect(editor.role.confidential).toBe(false);
     expect(hasPermission(editor.role, "sales.view")).toBe(false);
     const sa = await actorWithRole("super-admin");
     expect(hasPermission(sa.role, "catalog.view")).toBe(false);
+    await expect(getCatalogWorkspace(sa)).rejects.toMatchObject({ status: 403 });
     const owner = await actorWithRole("owner");
     expect(hasPermission(owner.role, "catalog.delete")).toBe(true);
   });
 });
 
 describe("catalog editor", () => {
-  it("prefills a new listing from the product", async () => {
+  it("prefills a new listing with product details and leaves website copy blank", async () => {
     const editor = await actorWithRole("content-editor");
-    const id = await product("Raga Silk Saree", 135_000, { color: "Warm Blue", fabric: "Raga silk", description: "From the godown." });
+    const pic = await photo(editor.id);
+    const id = await product("Raga Silk Saree", 135_000, { sku: "TB1000", color: "Warm Blue", fabric: "Raga silk", photoIds: [pic], description: "From the godown." });
     const view = await getListingEditor(editor, id);
     expect(view.exists).toBe(false);
     expect(view.status).toBe("unlisted");
-    expect(view.content.title).toBe("Raga Silk Saree");
-    expect(view.content.colour).toBe("Warm Blue");
-    expect(view.content.collection).toBe("silk");
-    expect(view.content.slug).toBe("raga-silk-saree-warm-blue");
-    expect(view.product.mrp).toBe(135_000);
+    expect(view.content).toMatchObject({
+      title: "Raga Silk Saree", slug: "raga-silk-saree-warm-blue", colour: "Warm Blue", collection: "silk", photoIds: [pic],
+      shortDescription: "", description: "", seoTitle: "", seoDescription: "",
+    });
+    expect(view.product).toMatchObject({ sku: "TB1000", category: "Saree", mrp: 135_000, colour: "Warm Blue", fabric: "Raga silk", availableQuantity: 0 });
+    expect(view.product).not.toHaveProperty("description");
   });
 
   it("saves a draft, rejects duplicate addresses and unknown photos", async () => {
@@ -74,13 +82,17 @@ describe("catalog editor", () => {
 
   it("only publishes complete listings, and the shop shows only published ones", async () => {
     const editor = await actorWithRole("content-editor");
-    const id = await product("Raga Silk Saree", 135_000);
-    await saveListing(editor, id, content({ description: "too short" }));
-    await expect(setPublished(editor, id, true)).rejects.toMatchObject({ status: 422 });
+    const internalNote = "New collection received from vendor. Verify the delivery against the supplier paperwork.";
+    const pic = await photo(editor.id);
+    const id = await product("Raga Silk Saree", 135_000, { description: internalNote, photoIds: [pic] });
+    const initial = await getListingEditor(editor, id);
+    await saveListing(editor, id, initial.content);
+    await expect(setPublished(editor, id, true)).rejects.toMatchObject({ status: 422, message: expect.stringContaining("description (40+ characters)") });
     expect(await listPublished()).toHaveLength(0);
 
-    const pic = await photo(editor.id);
-    await saveListing(editor, id, content({ photoIds: [pic] }));
+    const written = content({ photoIds: [pic], seoDescription: "A handwoven saree with a contrast pallu and zari border." });
+    await saveListing(editor, id, written);
+    expect(await getListingEditor(editor, id)).toMatchObject({ content: written });
     expect(await isPublishedPhoto(pic)).toBe(false);
     const live = await setPublished(editor, id, true);
     expect(live.status).toBe("published");
@@ -90,8 +102,12 @@ describe("catalog editor", () => {
     expect(shop).toHaveLength(1);
     expect(shop[0]).toMatchObject({ slug: "raga-silk-warm-blue", price: 135_000, photos: [`/api/media/${pic}`] });
     const detail = await getPublishedBySlug("raga-silk-warm-blue");
-    expect(detail?.highlights).toEqual(["Handloom", "Zari border"]);
-    expect(detail?.seo.title).toBe("Raga Silk Saree | Thanvi Boutique");
+    expect(detail).toMatchObject({
+      shortDescription: written.shortDescription, description: written.description, highlights: written.highlights,
+      seo: { title: "Raga Silk Saree | Thanvi Boutique", description: written.seoDescription },
+    });
+    expect(JSON.stringify(detail)).not.toContain(internalNote);
+    expect(await Product.findById(id).select("description").lean()).toMatchObject({ description: internalNote });
 
     await expect(saveListing(editor, id, content({ photoIds: [] }))).rejects.toMatchObject({ status: 422 });
     await setPublished(editor, id, false);
@@ -117,8 +133,84 @@ describe("catalog editor", () => {
     await setPublished(editor, a, true);
     const all = await listCatalog(editor, { q: "", status: "all" });
     expect(all.counts).toEqual({ all: 2, published: 1, draft: 0, unlisted: 1 });
+    const firstPage = await listCatalog(editor, { limit: 1 });
+    const nextPage = await listCatalog(editor, { limit: 1, page: 2 });
+    expect(firstPage).toMatchObject({ counts: all.counts, total: 2, rows: [all.rows[0]] });
+    expect(nextPage).toMatchObject({ counts: all.counts, total: 2, rows: [all.rows[1]] });
     expect((await listCatalog(editor, { q: "", status: "unlisted" })).rows.map((r) => r.name)).toEqual(["Kota Cotton Saree"]);
     expect((await listCatalog(editor, { q: "raga", status: "all" })).rows).toHaveLength(1);
+  });
+});
+
+describe("content editor workspace", () => {
+  it("counts designs and shows catalog work from confirmed WEB stock and saved listing status", async () => {
+    const [editor, owner, web, godown] = await Promise.all([
+      actorWithRole("content-editor"), actorWithRole("owner"),
+      Location.findOne({ code: "WEB" }).orFail(), Location.findOne({ code: "GD1" }).orFail(),
+    ]);
+    const pic = await photo(editor.id);
+    const live = await product("Published Copper Saree", 135_000);
+    const soldOut = await product("Published Without Available Pieces", 115_000);
+    const draft = await product("Draft Cotton Saree", 110_000);
+    const ready = await product("New Copper Cotton", 120_000, { color: "Copper", fabric: "Cotton", photoIds: [pic], costPrice: 60_000 });
+    const godownOnly = await product("Godown Cotton Saree", 98_000);
+    for (const [id, slug] of [[live, "published-copper"], [soldOut, "published-without-stock"]]) {
+      await saveListing(editor, id, content({ slug, photoIds: [pic] }));
+      await setPublished(editor, id, true);
+    }
+    await saveListing(editor, draft, content({ slug: "draft-cotton", description: "A short note" }));
+    const products = await Product.find({ _id: { $in: [live, soldOut, draft, ready, godownOnly] } }).lean();
+    const piece = (id: string, code: string, locationId: string, status = "available") => {
+      const p = products.find(({ _id }) => String(_id) === id)!;
+      return { productId: id, sku: p.sku, vendorId: p.vendorId, code, locationId, status };
+    };
+    await Item.insertMany([
+      piece(live, "LIVE-001", web.id), piece(live, "LIVE-002", godown.id),
+      piece(soldOut, "SOLD-001", web.id, "reserved"), piece(soldOut, "SOLD-002", godown.id),
+      piece(draft, "DRAFT-001", web.id), piece(godownOnly, "GODOWN-001", godown.id),
+      piece(ready, "READY-001", godown.id), piece(ready, "READY-002", godown.id),
+    ]);
+    const transfer = await createTransfer(owner, { fromLocationId: godown.id, toLocationId: web.id, direct: true, reason: "online_allocation" });
+    await dispatchTransfer(owner, transfer.id, { codes: ["LIVE-002", "READY-001", "READY-002"] });
+    expect(await getCatalogWorkspace(editor)).toMatchObject({
+      summary: { live: 2, ready: 0, drafts: 1, outOfStock: 1 },
+      // Out-of-stock listings are counted but are not content tasks.
+      tasks: [
+        { productId: draft, action: "Complete product details", detail: expect.stringMatching(/photo.*description/), availableQuantity: 1 },
+      ],
+      receipts: [],
+    });
+    expect(await getPublishedBySlug("published-copper")).toMatchObject({ availableQuantity: 1 });
+
+    await receiveTransfer(owner, transfer.id, { codes: ["LIVE-002"] });
+    expect(await getCatalogWorkspace(editor)).toMatchObject({
+      summary: { live: 2, ready: 0, drafts: 1, outOfStock: 1 },
+      receipts: [{ productId: live, quantity: 1, reference: transfer.ref, published: true, kind: "restocked", availableQuantity: 2, slug: "published-copper" }],
+    });
+    expect(await getPublishedBySlug("published-copper")).toMatchObject({ availableQuantity: 2 });
+
+    await receiveTransfer(owner, transfer.id, { codes: ["READY-001", "READY-002"] });
+    const workspace = await getCatalogWorkspace(editor);
+    expect(workspace.summary).toEqual({ live: 2, ready: 1, drafts: 1, outOfStock: 1 });
+    expect(workspace.tasks.map((task) => task.productId)).toEqual([ready, draft]);
+    expect(workspace.tasks[0]).toMatchObject({
+      action: "Prepare listing", availableQuantity: 2, coverPhotoId: pic, detail: expect.stringMatching(/description/),
+    });
+    expect(workspace.receipts).toMatchObject([
+      { productId: ready, quantity: 2, reference: transfer.ref, published: false, receivedAt: expect.any(String), kind: "new", availableQuantity: 2, slug: null, photoId: pic },
+      { productId: live, quantity: 1, reference: transfer.ref, published: true, kind: "restocked" },
+    ]);
+    const readyFilter = await listCatalog(editor, { status: "unlisted", availability: "in-stock" });
+    expect(readyFilter).toMatchObject({
+      total: 1, rows: [{ productId: ready, name: "New Copper Cotton", availableQuantity: 2, status: "unlisted", mrp: 120_000 }],
+    });
+    expect((await listCatalog(editor, { status: "published", availability: "out-of-stock" })).rows).toMatchObject([
+      { productId: soldOut, status: "published", availableQuantity: 0 },
+    ]);
+    const view = await getListingEditor(editor, ready);
+    expect(view).toMatchObject({ exists: false, product: { colour: "Copper", fabric: "Cotton", availableQuantity: 2, photoIds: [pic] } });
+    expect(view.product).not.toHaveProperty("costPrice");
+    expect(await listPublished()).toHaveLength(2);
   });
 });
 
@@ -174,5 +266,57 @@ describe("storefront helpers", () => {
     expect(await publishedBySlugs([])).toEqual([]);
     expect(await getPublishedBySlug("../etc")).toBeNull();
     expect(await isPublishedPhoto("not-an-id")).toBe(false);
+  });
+});
+
+describe("recent WEB inventory updates", () => {
+  it("separates manual onboarding from automatic restocks without creating tasks or listings", async () => {
+    const [editor, owner, web, godown] = await Promise.all([
+      actorWithRole("content-editor"), actorWithRole("owner"),
+      Location.findOne({ code: "WEB" }).orFail(), Location.findOne({ code: "GD1" }).orFail(),
+    ]);
+    const pic = await photo(editor.id);
+    const restock = await product("Restock Silk", 100_000);
+    const empty = await product("Sold Out Silk", 100_000);
+    const draft = await product("Draft Silk", 100_000);
+    const fresh = await product("Fresh Silk", 100_000, { photoIds: [pic] });
+    const later = await product("Later Silk", 100_000);
+    for (const [id, slug] of [[restock, "restock-silk"], [empty, "sold-out-silk"]]) {
+      await saveListing(editor, id, content({ slug, photoIds: [pic] }));
+      await setPublished(editor, id, true);
+    }
+    await saveListing(editor, draft, content({ slug: "draft-silk" }));
+    const products = await Product.find({ _id: { $in: [restock, empty, draft, fresh, later] } }).lean();
+    const piece = (id: string, code: string, locationId: string) => {
+      const p = products.find(({ _id }) => String(_id) === id)!;
+      return { productId: id, sku: p.sku, vendorId: p.vendorId, code, locationId, status: "available" };
+    };
+    await Item.insertMany([
+      piece(restock, "RS-001", web.id), piece(restock, "RS-002", godown.id), piece(empty, "SO-001", godown.id),
+      piece(draft, "DR-001", godown.id), piece(fresh, "FR-001", godown.id), piece(later, "LT-001", godown.id),
+    ]);
+    const transfer = await createTransfer(owner, { fromLocationId: godown.id, toLocationId: web.id, direct: true, reason: "online_allocation" });
+    await dispatchTransfer(owner, transfer.id, { codes: ["RS-002", "SO-001", "DR-001", "FR-001", "LT-001"] });
+    await receiveTransfer(owner, transfer.id, { codes: ["RS-002", "SO-001", "DR-001", "FR-001", "LT-001"] });
+    // Published after its stock arrived: the receipt was onboarding stock, now live.
+    await saveListing(editor, later, content({ slug: "later-silk", photoIds: [pic] }));
+    await setPublished(editor, later, true);
+    const listingsBefore = await (await import("@/models/WebListing")).WebListing.find({}, { productId: 1, status: 1, description: 1, photoIds: 1 }).sort({ _id: 1 }).lean();
+
+    const workspace = await getCatalogWorkspace(editor);
+    const kind = (id: string) => workspace.receipts.find((r) => r.productId === id);
+    expect(kind(restock)).toMatchObject({ kind: "restocked", quantity: 1, availableQuantity: 2, slug: "restock-silk", photoId: pic });
+    expect(kind(empty)).toMatchObject({ kind: "back_in_stock", quantity: 1, availableQuantity: 1, slug: "sold-out-silk" });
+    expect(kind(draft)).toMatchObject({ kind: "draft", slug: null });
+    expect(kind(fresh)).toMatchObject({ kind: "new", slug: null, photoId: pic });
+    expect(kind(later)).toMatchObject({ kind: "listed", slug: "later-silk" });
+    // Only content work becomes a task: the new product and the draft, never the restocked listings.
+    expect(workspace.tasks.map((t) => [t.productId, t.action])).toEqual(expect.arrayContaining([[fresh, "Prepare listing"], [draft, "Complete product details"]]));
+    expect(workspace.tasks.map((t) => t.productId)).not.toEqual(expect.arrayContaining([restock]));
+    expect(workspace.tasks.map((t) => t.productId)).not.toContain(empty);
+    expect(workspace.summary).toMatchObject({ ready: 1, drafts: 1, outOfStock: 0 });
+    // Reading the dashboard changes nothing.
+    const after = await (await import("@/models/WebListing")).WebListing.find({}, { productId: 1, status: 1, description: 1, photoIds: 1 }).sort({ _id: 1 }).lean();
+    expect(after).toEqual(listingsBefore);
   });
 });

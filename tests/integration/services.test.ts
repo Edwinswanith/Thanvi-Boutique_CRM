@@ -4,6 +4,7 @@ import { NumberSeries } from "@/models/NumberSeries";
 import { Role } from "@/models/Role";
 import { User } from "@/models/User";
 import { can, canAccessLocation } from "@/server/actor";
+import { authenticate, loadActor } from "@/server/auth/actor";
 import { createLocation, listLocations, updateLocation } from "@/server/services/locations";
 import { listSeries, nextCode, updateSeries } from "@/server/services/numberSeries";
 import { createRole, deleteRole, listRoles, updateRole } from "@/server/services/roles";
@@ -84,6 +85,18 @@ describe("roles", () => {
     expect(updated.slug).toBe("senior-cashier");
   });
 
+  it("preserves location scope and role settings when only permissions are updated", async () => {
+    const owner = await actorWithRole("owner");
+    const head = (await listRoles()).find((role) => role.slug === "manager-head")!;
+    const permissions = [...head.permissions, "transfers.receive_web"];
+    expect(await updateRole(owner, head.id, { permissions })).toMatchObject({
+      permissions, allLocations: true, confidential: head.confidential, description: head.description,
+    });
+    expect(await updateRole(owner, head.id, { description: "Operations oversight and WEB receiving" })).toMatchObject({
+      permissions, allLocations: true,
+    });
+  });
+
   it("locks the Super Admin role and built-in roles", async () => {
     const sa = await actorWithRole("super-admin");
     const roles = await listRoles();
@@ -105,6 +118,18 @@ describe("roles", () => {
 });
 
 describe("users", () => {
+  it("resolves changed permissions and disabled accounts on the next actor lookup", async () => {
+    const login = { email: "auth-check@thanvi.test", password: "role-test-password" };
+    await runSeed([{ ...login, name: "Role test", roleSlug: "manager" }]);
+    const actor = await authenticate(login);
+    expect(can(actor, "sales.view")).toBe(true);
+    await Role.updateOne({ _id: actor.role.id }, { $pull: { permissions: "sales.view" } });
+    const refreshed = await loadActor(actor.id);
+    expect(refreshed && can(refreshed, "sales.view")).toBe(false);
+    await User.updateOne({ _id: actor.id }, { $set: { active: false } });
+    expect(await loadActor(actor.id)).toBeNull();
+    await expect(authenticate(login)).rejects.toMatchObject({ status: 401 });
+  });
   it("creates users with hashed passwords and location access", async () => {
     const sa = await actorWithRole("super-admin");
     const roles = await listRoles();

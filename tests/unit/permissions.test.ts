@@ -28,6 +28,8 @@ describe("permission registry", () => {
     expect(isValidPermission("inventory.view")).toBe(true);
     expect(isValidPermission("inventory.fly")).toBe(false);
     expect(isValidPermission("unknown.view")).toBe(false);
+    expect(isValidPermission("transfers.dispatch")).toBe(true);
+    expect(isValidPermission("sales.dispatch")).toBe(false);
   });
 
   it("builds module × action lists", () => {
@@ -80,6 +82,23 @@ describe("sanitizePermissions", () => {
 });
 
 describe("default roles", () => {
+  it("separates transfer actions for defaults and stored role grants", () => {
+    const head = DEFAULT_ROLES.find((entry) => entry.slug === "manager-head")!;
+    const manager = DEFAULT_ROLES.find((entry) => entry.slug === "manager")!;
+    const godown = DEFAULT_ROLES.find((entry) => entry.slug === "godown-staff")!;
+    expect(hasPermission(head, "transfers.approve")).toBe(true);
+    expect(hasPermission(head, "transfers.dispatch")).toBe(false);
+    const oldHead = { ...head, permissions: ["transfers.view", "transfers.edit", "transfers.approve"] };
+    expect(hasPermission(oldHead, "transfers.approve")).toBe(true);
+    expect(hasPermission(oldHead, "transfers.dispatch")).toBe(false);
+    expect(hasPermission({ ...oldHead, permissions: [...oldHead.permissions, "transfers.dispatch"] }, "transfers.dispatch")).toBe(true);
+    expect(hasPermission({ ...manager, permissions: ["transfers.edit", "transfers.approve"] }, "transfers.approve")).toBe(false);
+    expect(hasPermission(manager, "transfers.receive")).toBe(true);
+    expect(hasPermission(godown, "transfers.dispatch")).toBe(true);
+    expect(hasPermission(godown, "transfers.approve")).toBe(false);
+    expect(hasPermission(role({ permissions: ["transfers.create", "transfers.edit"] }), "transfers.direct")).toBe(true);
+  });
+
   it("gives the Super Admin no data permissions", () => {
     const sa = DEFAULT_ROLES.find((r) => r.slug === "super-admin")!;
     expect(sa.isSystem).toBe(true);

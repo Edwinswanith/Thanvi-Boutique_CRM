@@ -66,6 +66,7 @@ export const createInvoiceSchema = z.object({
     .max(200),
   /** Bill-level discount; flat values are in rupees. */
   billDiscount: discount,
+  expectedGrandTotal: z.number().int().nonnegative().optional(),
   customer: z
     .object({
       name: z.string().trim().max(120).default(""),

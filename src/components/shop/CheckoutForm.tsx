@@ -19,7 +19,7 @@ const fields = [
 ] as const;
 
 export function CheckoutForm() {
-  const { lines, ready, subtotal, remove } = useCart();
+  const { lines, ready, subtotal, refresh } = useCart();
   const [result, setResult] = useState<CheckoutResult | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -48,7 +48,7 @@ export function CheckoutForm() {
       if (pending.current?.body !== body) pending.current = { body, id: crypto.randomUUID() };
       const order = await api<CheckoutResult>("/api/shop/orders", { method: "POST", body: { ...data, requestId: pending.current.id, expectedTotal: review.quote.total } });
       setResult(order);
-      data.lines.forEach((line) => remove(line.slug));
+      void refresh();
     } catch (error) {
       setReview(null);
       setError(error instanceof Error ? error.message : "The order could not be placed.");

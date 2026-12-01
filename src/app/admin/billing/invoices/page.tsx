@@ -6,29 +6,38 @@ import { formatINR } from "@/lib/money";
 import { can } from "@/server/actor";
 import type { InvoiceStatus } from "@/models/Invoice";
 import { pageActor } from "@/server/page";
-import { listInvoices } from "@/server/services/invoiceLifecycle";
+import { listInvoicePage } from "@/server/services/invoiceLifecycle";
 
 export const metadata: Metadata = { title: "Invoices" };
 
 const FILTERS: Array<[string, InvoiceStatus | undefined]> = [["All", undefined], ["Pending payment", "open"], ["Closed", "closed"], ["Cancelled", "cancelled"]];
 
-export default async function InvoicesPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string }> }) {
+export default async function InvoicesPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; page?: string }> }) {
   const { actor, allowed } = await pageActor("sales.view");
   if (!allowed) return <Forbidden />;
   const sp = await searchParams;
   const status = FILTERS.find(([, s]) => s === sp.status)?.[1];
-  const rows = await listInvoices(actor, { status, q: sp.q });
-  const total = rows.filter((r) => r.status === "closed").reduce((a, r) => a + r.grandTotal, 0);
+  const { rows, total, limit, page } = await listInvoicePage(actor, { status, q: sp.q, page: sp.page });
+  const collected = rows.filter((r) => r.status === "closed").reduce((a, r) => a + r.grandTotal, 0);
+  const pages = Math.max(1, Math.ceil(total / limit));
+  function href(nextPage: number, filter?: InvoiceStatus) {
+    const query = new URLSearchParams();
+    if (filter) query.set("status", filter);
+    if (sp.q) query.set("q", sp.q);
+    if (nextPage > 1) query.set("page", String(nextPage));
+    return "/admin/billing/invoices" + (query.size ? "?" + query.toString() : "");
+  }
 
   return (
     <>
-      <PageHeader title={actor.role.slug === "salesperson" ? "My invoices" : "Invoices"} description={`${rows.length} invoice(s) shown · ${formatINR(total)} collected`} actions={can(actor, "sales.create") && <Link className="btn btn-gold" href="/admin/billing">New bill</Link>} />
+      <PageHeader title={actor.role.slug === "salesperson" ? "My invoices" : "Invoices"} description={`${total} invoice(s) found · ${formatINR(collected)} collected on this page`} actions={can(actor, "sales.create") && <Link className="btn btn-gold" href="/admin/billing">New bill</Link>} />
       <div className="rise mb-4 flex flex-wrap items-center gap-2">
         {FILTERS.map(([label, s]) => (
-          <Link key={label} href={`/admin/billing/invoices${s ? `?status=${s}` : ""}`}
+          <Link key={label} href={href(1, s)}
             className={`rounded-full border px-3 py-1 text-xs font-semibold ${status === s ? "border-ink bg-ink text-paper" : "border-line-strong"}`}>{label}</Link>
         ))}
         <form className="ml-auto flex gap-2" action="/admin/billing/invoices">
+          {status && <input type="hidden" name="status" value={status} />}
           <input name="q" defaultValue={sp.q} className="field w-56" placeholder="Invoice no. or phone" aria-label="Search invoices" />
         </form>
       </div>
@@ -55,6 +64,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           </tbody>
         </table>
       </div>
+      {pages > 1 && <nav aria-label="Invoice pages" className="mt-4 flex items-center justify-end gap-3 text-sm">
+        {page > 1 && <Link className="btn btn-ghost" href={href(page - 1, status)}>Previous</Link>}
+        <span>Page {page} of {pages}</span>
+        {page < pages && <Link className="btn btn-ghost" href={href(page + 1, status)}>Next</Link>}
+      </nav>}
     </>
   );
 }

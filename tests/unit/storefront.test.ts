@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { addLine, cartCount, cartSubtotal, MAX_QTY, parseCart, refreshLines, removeLine, setQty, type CartItem } from "@/lib/storefront/cart";
+import { photoWidth } from "@/lib/photoWidths";
+import { addLine, cartActionSchema, cartCount, cartSubtotal, MAX_QTY, refreshLines, removeLine, setQty, type CartItem } from "@/lib/storefront/cart";
 import { COLLECTIONS, formatPrice, guessCollection, isCollectionKey, slugify } from "@/lib/storefront/collections";
 import { canPublish, effectiveSeo, publishChecklist, type ListingContent } from "@/lib/storefront/listing";
 
 const item = (slug: string, price = 100_000): CartItem => ({ slug, title: slug.toUpperCase(), price, image: `/api/media/${slug}`, colour: "Red", collection: "Silk" });
 
 describe("collections & formatting", () => {
+  it("preserves common responsive image widths and caps large requests", () => {
+    expect(photoWidth(32)).toBe(32);
+    expect(photoWidth(384)).toBe(384);
+    expect(photoWidth(750)).toBe(750);
+    expect(photoWidth(3840)).toBe(1920);
+  });
+
   it("knows its collections", () => {
     expect(COLLECTIONS.length).toBe(11);
     expect(isCollectionKey("silk")).toBe(true);
@@ -79,10 +87,8 @@ describe("bag", () => {
     expect(removed).toEqual(["GONE"]);
   });
 
-  it("parses stored bags defensively", () => {
-    expect(parseCart(null)).toEqual([]);
-    expect(parseCart("not json")).toEqual([]);
-    const stored = JSON.stringify([{ ...item("a"), qty: 2 }, { slug: 5 }, { ...item("b"), qty: -1 }, { ...item("c"), qty: 50 }]);
-    expect(parseCart(stored).map((l) => [l.slug, l.qty])).toEqual([["a", 2], ["c", MAX_QTY]]);
+  it("accepts bag actions without browser-supplied prices or stock", () => {
+    expect(cartActionSchema.parse({ action: "add", slug: "a", price: 1, availableQuantity: 99 })).toEqual({ action: "add", slug: "a" });
+    expect(cartActionSchema.safeParse({ action: "changeQuantity", slug: "a", delta: 999 }).success).toBe(false);
   });
 });

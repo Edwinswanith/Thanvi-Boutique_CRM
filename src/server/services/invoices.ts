@@ -1,7 +1,7 @@
 import mongoose, { Types } from "mongoose";
 import { AppError } from "@/lib/api";
-import { calculateInvoice, stateFromGstin, supplyTypeFor, type Discount, type InvoiceCalc } from "@/lib/gst/engine";
-import { toPaise } from "@/lib/money";
+import { BILL_TOTAL_CHANGED, toEngineDiscount } from "@/lib/gst/billing";
+import { calculateInvoice, stateFromGstin, supplyTypeFor, type InvoiceCalc } from "@/lib/gst/engine";
 import { createInvoiceSchema, type CreateInvoiceInput } from "@/lib/validation/billing";
 import { Invoice, type InvoiceStatus } from "@/models/Invoice";
 import { Item } from "@/models/Item";
@@ -21,10 +21,6 @@ export type SellerSnapshot = Omit<InvoiceSettingsView, "pricesIncludeTax" | "rou
   storeAddress: string;
 };
 
-/** Discounts arrive in rupees for flat values; the engine works in paise. */
-const toEngineDiscount = (d: CreateInvoiceInput["billDiscount"]): Discount | null =>
-  !d ? null : d.type === "flat" ? { type: "flat", value: toPaise(d.value) } : d;
-
 interface Prepared {
   location: { _id: Types.ObjectId; code: string; name: string; address?: string | null; city?: string | null; gstin?: string | null };
   items: { _id: Types.ObjectId; code: string; sku: string; name: string; hsn: string }[];
@@ -37,12 +33,15 @@ interface Prepared {
 /** Validates everything and computes the bill without writing anything (also powers the POS preview). */
 export async function prepareInvoice(actor: Actor, data: CreateInvoiceInput): Promise<Prepared> {
   assertLocation(actor, data.locationId);
-  const location = await Location.findOne({ _id: data.locationId, active: true }).lean();
-  if (!location || location.type === "godown") throw new AppError("Billing is only available at stores and online channels", 422);
-
   const codes = data.lines.map((l) => l.code);
   if (new Set(codes).size !== codes.length) throw new AppError("The same piece is on the bill twice", 422);
-  const items = await Item.find({ code: { $in: codes } }).lean();
+  const [location, items, settings, rules] = await Promise.all([
+    Location.findOne({ _id: data.locationId, active: true }).select("type code name gstin address city").lean(),
+    Item.find({ code: { $in: codes } }).select("code sku productId locationId status").lean(),
+    getInvoiceSettings(),
+    activeTaxRules(),
+  ]);
+  if (!location || location.type === "godown") throw new AppError("Billing is only available at stores and online channels", 422);
   const byCode = new Map(items.map((i) => [i.code, i]));
   for (const code of codes) {
     const it = byCode.get(code);
@@ -51,9 +50,9 @@ export async function prepareInvoice(actor: Actor, data: CreateInvoiceInput): Pr
     if (it.status !== "available") throw new AppError(`${code} is ${it.status.replace("_", " ")} and can't be billed`, 409);
   }
   const products = new Map(
-    (await Product.find({ _id: { $in: items.map((i) => i.productId) } }).lean()).map((p) => [String(p._id), p]),
+    (await Product.find({ _id: { $in: items.map((i) => i.productId) } }).select("name hsn mrp").lean()).map((p) => [String(p._id), p]),
   );
-  const [settings, rules] = await Promise.all([getInvoiceSettings(), activeTaxRules()]);
+  if (items.some((item) => !products.has(String(item.productId)))) throw new AppError("Product details are unavailable for a piece on this bill", 409);
   const sellerGstin = location.gstin || settings.gstin;
   const sellerState = stateFromGstin(sellerGstin) ?? settings.stateCode;
   const buyerState = data.customer.stateCode || stateFromGstin(data.customer.gstin) || sellerState;
@@ -105,6 +104,9 @@ export async function previewInvoice(actor: Actor, input: unknown): Promise<Invo
 export async function createInvoice(actor: Actor, input: unknown): Promise<{ id: string; number: string; paymentUrl: string | null; warning: string | null }> {
   const data = createInvoiceSchema.parse(input);
   const p = await prepareInvoice(actor, data);
+  if (data.expectedGrandTotal !== undefined && data.expectedGrandTotal !== p.calc.totals.grandTotal) {
+    throw new AppError(BILL_TOTAL_CHANGED, 409);
+  }
   const online = data.payment.mode === "razorpay";
   const invoiceId = new Types.ObjectId();
   let number = "";

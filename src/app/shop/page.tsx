@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Image from "next/image";
+import { PublishedPhoto as Image } from "@/components/shop/PublishedPhoto";
 import Link from "next/link";
 import { ProductGrid } from "@/components/shop/ProductCard";
 import { Reveal } from "@/components/shop/Reveal";
@@ -41,7 +41,7 @@ function Hero({ picks }: { picks: StoreProduct[] }) {
         {main && (
           <div className="rise rise-2 relative grid h-[460px] grid-cols-[1.25fr_1fr] gap-3 sm:h-[560px]">
             <div className="absolute -top-4 -right-4 hidden h-[70%] w-[55%] border border-gold-bright/60 lg:block" aria-hidden />
-            <HeroTile p={main} className="row-span-2 rounded-t-[160px] rounded-b-[4px]" sizes="(min-width: 1024px) 28vw, 55vw" />
+            <HeroTile p={main} priority className="row-span-2 rounded-t-[160px] rounded-b-[4px]" sizes="(min-width: 1024px) 28vw, 55vw" />
             {side.map((p) => <HeroTile key={p.slug} p={p} className="rounded-[4px]" sizes="(min-width: 1024px) 22vw, 42vw" />)}
           </div>
         )}
@@ -50,10 +50,10 @@ function Hero({ picks }: { picks: StoreProduct[] }) {
   );
 }
 
-function HeroTile({ p, className, sizes }: { p: StoreProduct; className: string; sizes: string }) {
+function HeroTile({ p, className, sizes, priority }: { p: StoreProduct; className: string; sizes: string; priority?: boolean }) {
   return (
     <Link href={`/shop/sarees/${p.slug}`} className={`group relative overflow-hidden ${className}`}>
-      {p.photos[0] && <Image src={p.photos[0]} alt={p.title} fill priority sizes={sizes} className="object-cover object-top transition-transform duration-[1.2s] ease-out group-hover:scale-105" />}
+      {p.photos[0] && <Image src={p.photos[0]} alt={p.title} fill priority={priority} sizes={sizes} className="object-cover object-top transition-transform duration-[1.2s] ease-out group-hover:scale-105" />}
       <span className="absolute inset-x-3 bottom-3 translate-y-2 rounded-full bg-paper/90 px-3 py-1.5 text-center text-[11px] font-semibold opacity-0 backdrop-blur transition-all duration-300 group-hover:translate-y-0 group-hover:opacity-100">
         {p.title}
       </span>
@@ -127,7 +127,7 @@ export default async function ShopHome() {
   }
   const heroPicks = all.filter((p) => p.photos[0]).slice(0, 3);
   const newArrivals = all.slice(3, 11);
-  const festive = (await listPublished({ sort: "price-desc" })).slice(0, 4);
+  const festive = [...all].sort((a, b) => b.price - a.price).slice(0, 4);
   return (
     <>
       <Hero picks={heroPicks} />

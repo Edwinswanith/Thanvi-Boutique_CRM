@@ -14,6 +14,7 @@ test("content editor updates copy live, unpublishes and republishes a saree", as
   await page.getByRole("navigation", { name: "CRM navigation" }).getByRole("link", { name: "Catalog", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Online catalog" })).toBeVisible();
   await page.getByRole("link", { name: /Raga Silk Saree/ }).first().click();
+  await expect(page.getByRole("heading", { name: "Raga Silk Saree", exact: true })).toBeVisible();
   await expect(page.getByText("Live on website")).toBeVisible();
 
   const tagline = "Featherlight raga silk, tested end to end.";
@@ -25,10 +26,19 @@ test("content editor updates copy live, unpublishes and republishes a saree", as
   const shop = await page.context().newPage();
   await shop.goto("/shop/sarees/raga-silk-warm-blue");
   await expect(shop.getByText(tagline, { exact: true })).toBeVisible();
+  const photo = shop.locator('img[src^="/api/media/"]').first();
+  const imageUrl = await photo.getAttribute("src");
+  expect(imageUrl).toMatch(/\/api\/media\/.*\?w=/);
+  const variant = await shop.request.get(imageUrl!);
+  expect(variant.ok()).toBe(true);
+  expect(variant.headers()["content-type"]).toBe("image/webp");
+  const etag = variant.headers().etag;
+  expect((await shop.request.get(imageUrl!, { headers: { "if-none-match": etag } })).status()).toBe(304);
 
   await page.getByRole("button", { name: "Unpublish" }).click();
   await expect(page.getByText("Unpublished. It's hidden from the website.")).toBeVisible();
   expect((await shop.goto("/shop/sarees/raga-silk-warm-blue"))?.status()).toBe(404);
+  expect((await shop.request.get(imageUrl!, { headers: { "if-none-match": etag } })).status()).toBe(404);
 
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   await expect(page.getByText("Published. It's now live on the website.")).toBeVisible();

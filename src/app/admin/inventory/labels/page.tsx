@@ -4,7 +4,7 @@ import { Barcode } from "@/components/Barcode";
 import { LABELS_PER_SHEET } from "@/lib/code39";
 import { formatINR } from "@/lib/money";
 import { pageActor } from "@/server/page";
-import { lookupItem, type ItemView } from "@/server/services/items";
+import { printableLabels } from "@/server/services/labelReprints";
 import { PrintButton } from "./PrintButton";
 
 export const metadata: Metadata = { title: "Barcode labels" };
@@ -14,7 +14,8 @@ export default async function LabelsPage({ searchParams }: { searchParams: Promi
   const { actor, allowed } = await pageActor("inventory.view");
   if (!allowed) return <Forbidden />;
   const codes = [...new Set(((await searchParams).codes ?? "").split(",").map((c) => c.trim().toUpperCase()).filter(Boolean))].slice(0, LABELS_PER_SHEET);
-  const items = (await Promise.all(codes.map((c) => lookupItem(actor, c).catch(() => null)))).filter((i): i is ItemView => i !== null);
+  // Only existing pieces held at the actor's locations in a printable status; nothing here creates codes or stock.
+  const { items, skipped } = await printableLabels(actor, codes);
 
   return (
     <div>
@@ -23,6 +24,7 @@ export default async function LabelsPage({ searchParams }: { searchParams: Promi
         <div>
           <h1 className="display text-3xl">Barcode labels</h1>
           <p className="text-sm text-ink-soft">{items.length} label(s) · Code 39</p>
+          {skipped > 0 && <p className="text-sm text-madder" role="status">{skipped} code(s) skipped: sold, missing, in transit, outside your locations or not allowed for your role.</p>}
         </div>
         <PrintButton />
       </div>

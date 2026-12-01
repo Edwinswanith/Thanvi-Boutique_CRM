@@ -46,8 +46,8 @@ export interface MovementView {
 
 async function nameMaps(locationIds: unknown[], binIds: unknown[]) {
   const [locs, bins] = await Promise.all([
-    Location.find({ _id: { $in: locationIds } }, { code: 1, name: 1, type: 1 }).lean(),
-    Bin.find({ _id: { $in: binIds } }, { code: 1, zone: 1 }).lean(),
+    locationIds.length ? Location.find({ _id: { $in: locationIds } }, { code: 1, name: 1, type: 1 }).lean() : [],
+    binIds.length ? Bin.find({ _id: { $in: binIds } }, { code: 1, zone: 1 }).lean() : [],
   ]);
   return { locs: new Map(locs.map((l) => [String(l._id), l])), bins: new Map(bins.map((b) => [String(b._id), b])) };
 }
@@ -57,13 +57,17 @@ export async function lookupItem(actor: Actor, rawCode: string): Promise<ItemVie
   const code = rawCode.trim().toUpperCase();
   const item = await Item.findOne({ code }).select(actor.role.confidential ? "+purchaseCost" : "").lean();
   if (!item) throw new AppError(`No piece with code ${code}`, 404);
-  const { locs, bins } = await nameMaps([item.locationId], item.binId ? [item.binId] : []);
-  const loc = locs.get(String(item.locationId));
   if (!canAccessLocation(actor, String(item.locationId))) {
+    const loc = await Location.findById(item.locationId).select("name").lean();
     throw new AppError(`${code} is at ${loc?.name ?? "another location"}, outside your locations`, 403);
   }
-  const product = await Product.findById(item.productId).select(actor.role.confidential ? "+costPrice" : "").lean();
-  const vendor = await Vendor.findById(item.vendorId, { code: 1, name: 1 }).lean();
+  const [{ locs, bins }, product, vendor] = await Promise.all([
+    nameMaps([item.locationId], item.binId ? [item.binId] : []),
+    Product.findById(item.productId)
+      .select("name category hsn mrp color fabric photoIds" + (actor.role.confidential ? " costPrice" : "")).lean(),
+    Vendor.findById(item.vendorId, { code: 1, name: 1 }).lean(),
+  ]);
+  const loc = locs.get(String(item.locationId));
   const bin = item.binId ? bins.get(String(item.binId)) : null;
   return {
     id: String(item._id),
