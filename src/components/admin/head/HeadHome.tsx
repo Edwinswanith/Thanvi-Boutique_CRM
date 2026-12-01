@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { HEAD_QUEUES, headSummary, isLate, oldestDecision, plural, type HeadHomeData } from "@/lib/headHome";
+import { HEAD_QUEUES, headSummary, isLate, oldestDecision, plural, type HeadHomeData, type OwnerMoney } from "@/lib/headHome";
+import { formatINR } from "@/lib/money";
 import { api } from "@/lib/http";
 import { DecisionCard } from "./HeadDecisions";
 import { HeadNetwork } from "./HeadNetwork";
 import { HeadOrdersPanel, HeadSalesPanel } from "./HeadSales";
+import { OwnerMoneyPanels } from "./OwnerMoney";
 
 const REFRESH_MS = 10_000;
 
@@ -43,8 +45,18 @@ function useLiveHome(initial: HeadHomeData, locationId?: string) {
 
 const istTime = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
 
-export function HeadHome({ initial, roleName }: { initial: HeadHomeData; roleName: string }) {
+interface Props {
+  initial: HeadHomeData;
+  roleName: string;
+  /** Owner only: margin, forecast and vendor dues, read once per page load. */
+  money?: OwnerMoney;
+  /** Owner only: link to receive vendor stock. */
+  receiveHref?: string;
+}
+
+export function HeadHome({ initial, roleName, money, receiveHref }: Props) {
   const home = useLiveHome(initial, initial.focus?.id);
+  const owner = Boolean(money);
   const now = Date.parse(home.generatedAt);
   const summary = headSummary(home, now);
   const start = oldestDecision(home);
@@ -58,77 +70,94 @@ export function HeadHome({ initial, roleName }: { initial: HeadHomeData; roleNam
     })),
   ];
   const focusQuery = home.focus ? "&location=" + encodeURIComponent(home.focus.id) : "";
+  const moneyLine = owner && home.sales
+    ? ` ${formatINR(home.sales.today)} sold today${money?.dues ? ` · ${formatINR(money.dues.pending)} due to vendors${money.dues.overdue ? ` (${formatINR(money.dues.overdue)} overdue)` : ""}` : ""}.`
+    : "";
 
-  return (
-    <>
-      <header className="rise mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-        <div className="min-w-0">
-          <h1 className="display text-4xl font-light">Operations overview</h1>
-          <p className="mt-1 text-ink-soft" data-testid="head-summary"><b className="text-ink">{summary.lead}</b> {summary.rest}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5 text-xs text-ink-soft">
-          <span>{roleName}</span>
-          <span className="inline-flex items-center gap-2 rounded-full bg-ink px-3 py-1 font-semibold text-paper">
-            {home.focus ? home.focus.name : "All locations"}
-            {home.focus && <Link href="/admin" className="text-gold-bright" aria-label="Show all locations">✕ all</Link>}
-          </span>
-          <span className="flex items-center gap-1.5" aria-live="polite">
-            <span key={home.generatedAt} className="gd-live size-2 rounded-full bg-leaf" aria-hidden="true" />Updated {istTime(home.generatedAt)}
-          </span>
-        </div>
-      </header>
-
-      {home.locations.length > 0 && (
-        <section aria-labelledby="hd-net-h" className="panel mb-3 p-4">
-          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 id="hd-net-h" className="display text-lg">{home.focus ? "Focused on " + home.focus.name : "All locations"}</h2>
-            <span className="text-xs text-ink-soft">Click a location to focus the page on it. Lines move only while stock is on the road.</span>
-          </div>
-          <HeadNetwork home={home} />
-          {alerts.length > 0 && (
-            <ul className="mt-3 grid gap-2" aria-label="Transfers to follow up">
-              {alerts.map((alert) => (
-                <li key={alert.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-madder-wash px-3 py-2 text-sm text-madder">
-                  <b className="code">{alert.ref}</b><span>{alert.text}</span>
-                  <Link href={"/admin/transfers/" + alert.id} className="font-semibold underline underline-offset-4">Follow up</Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-
-      <div className="mb-6 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-        <form action="/admin/inventory" method="get" className="flex overflow-hidden rounded-lg border border-line-strong bg-card focus-within:border-gold focus-within:shadow-[0_0_0_3px_var(--gold-wash)]">
-          {home.focus && <input type="hidden" name="location" value={home.focus.id} />}
-          <label htmlFor="hd-find" className="sr-only">Find item</label>
-          <input id="hd-find" name="q" autoComplete="off" placeholder="Find item: scan or type a barcode, SKU or name" className="min-w-0 flex-1 bg-transparent px-4 py-3 text-base outline-none" />
-          <button className="btn rounded-none border-l border-line-strong">Find</button>
-        </form>
-        <Link href={"/admin/inventory/counts" + (focusQuery ? "?" + focusQuery.slice(1) : "")} className="btn btn-ghost bg-card py-3">Stock counts</Link>
-        <Link href="/admin/reports" className="btn btn-ghost bg-card py-3">Reports</Link>
+  const header = (
+    <header className="rise mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+      <div className="min-w-0">
+        <h1 className="display text-4xl font-light">{owner ? "Business overview" : "Operations overview"}</h1>
+        <p className="mt-1 text-ink-soft" data-testid="head-summary"><b className="text-ink">{summary.lead}</b> {summary.rest}{moneyLine}</p>
       </div>
+      <div className="flex flex-wrap items-center gap-2.5 text-xs text-ink-soft">
+        <span>{roleName}</span>
+        <span className="inline-flex items-center gap-2 rounded-full bg-ink px-3 py-1 font-semibold text-paper">
+          {home.focus ? home.focus.name : "All locations"}
+          {home.focus && <Link href="/admin" className="text-gold-bright" aria-label="Show all locations">✕ all</Link>}
+        </span>
+        <span className="flex items-center gap-1.5" aria-live="polite">
+          <span key={home.generatedAt} className="gd-live size-2 rounded-full bg-leaf" aria-hidden="true" />Updated {istTime(home.generatedAt)}
+        </span>
+      </div>
+    </header>
+  );
 
-      {queues.length > 0 && (
-        <section aria-labelledby="hd-decide" className="mb-6">
-          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 id="hd-decide" className="display text-xl">Waiting for your decision</h2>
-            <span className="text-sm text-ink-soft">Oldest first</span>
-          </div>
-          <div className={`grid items-start gap-4 ${queues.length === 3 ? "xl:grid-cols-3" : queues.length > 1 ? "lg:grid-cols-2" : ""}`}>
-            {queues.map((queue) => (
-              <DecisionCard key={queue} queue={queue} data={home[queue]!} startId={start?.decision.id ?? null} now={now} locationId={home.focus?.id} />
-            ))}
-          </div>
-        </section>
+  const network = home.locations.length > 0 && (
+    <section aria-labelledby="hd-net-h" className={`panel p-4 ${owner ? "mb-6" : "mb-3"}`}>
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="hd-net-h" className="display text-lg">{home.focus ? "Focused on " + home.focus.name : "All locations"}</h2>
+        <span className="text-xs text-ink-soft">Click a location to focus the page on it. Lines move only while stock is on the road.</span>
+      </div>
+      <HeadNetwork home={home} />
+      {(alerts.length > 0 || home.webReceivingUnassigned) && (
+        <ul className="mt-3 grid gap-2" aria-label="Transfers to follow up">
+          {home.webReceivingUnassigned && (
+            <li className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-gold-wash px-3 py-2 text-sm text-ink">
+              <span>E-Commerce stock is waiting and nobody is assigned to receive it.</span>
+              <Link href="/admin/settings/roles" className="font-semibold underline underline-offset-4">Roles &amp; permissions</Link>
+            </li>
+          )}
+          {alerts.map((alert) => (
+            <li key={alert.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-madder-wash px-3 py-2 text-sm text-madder">
+              <b className="code">{alert.ref}</b><span>{alert.text}</span>
+              <Link href={"/admin/transfers/" + alert.id} className="font-semibold underline underline-offset-4">Follow up</Link>
+            </li>
+          ))}
+        </ul>
       )}
+    </section>
+  );
 
-      {(home.sales || home.orders) && (
-        <div className={`grid items-start gap-4 ${home.sales && home.orders ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : ""}`}>
-          {home.sales && <HeadSalesPanel sales={home.sales} focusName={home.focus?.name} />}
-          {home.orders && <HeadOrdersPanel orders={home.orders} />}
-        </div>
-      )}
-    </>
+  const tools = (
+    <div className="mb-6 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+      <form action="/admin/inventory" method="get" className="flex overflow-hidden rounded-lg border border-line-strong bg-card focus-within:border-gold focus-within:shadow-[0_0_0_3px_var(--gold-wash)]">
+        {home.focus && <input type="hidden" name="location" value={home.focus.id} />}
+        <label htmlFor="hd-find" className="sr-only">Find item</label>
+        <input id="hd-find" name="q" autoComplete="off" placeholder="Find item: scan or type a barcode, SKU or name" className="min-w-0 flex-1 bg-transparent px-4 py-3 text-base outline-none" />
+        <button className="btn rounded-none border-l border-line-strong">Find</button>
+      </form>
+      {owner && receiveHref
+        ? <Link href={receiveHref} className="btn btn-ghost bg-card py-3">Receive vendor stock</Link>
+        : <Link href={"/admin/inventory/counts" + (focusQuery ? "?" + focusQuery.slice(1) : "")} className="btn btn-ghost bg-card py-3">Stock counts</Link>}
+      <Link href="/admin/reports" className="btn btn-ghost bg-card py-3">Reports</Link>
+    </div>
+  );
+
+  const decisions = queues.length > 0 && (
+    <section aria-labelledby="hd-decide" className="mb-6">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="hd-decide" className="display text-xl">Waiting for your decision</h2>
+        <span className="text-sm text-ink-soft">Oldest first</span>
+      </div>
+      <div className={`grid items-start gap-4 ${queues.length === 3 ? "xl:grid-cols-3" : queues.length > 1 ? "lg:grid-cols-2" : ""}`}>
+        {queues.map((queue) => (
+          <DecisionCard key={queue} queue={queue} data={home[queue]!} startId={start?.decision.id ?? null} now={now} locationId={home.focus?.id} />
+        ))}
+      </div>
+    </section>
+  );
+
+  const lower = (home.sales || home.orders) && (
+    <div className={`grid items-start gap-4 ${home.sales && home.orders ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : ""}`}>
+      {home.sales && <HeadSalesPanel sales={home.sales} focusName={home.focus?.name} barsOnly={owner} />}
+      {home.orders && <HeadOrdersPanel orders={home.orders} />}
+    </div>
+  );
+
+  return owner ? (
+    <>{header}<OwnerMoneyPanels money={money!} sales={home.sales} />{tools}{decisions}{network}{lower}</>
+  ) : (
+    <>{header}{network}{tools}{decisions}{lower}</>
   );
 }

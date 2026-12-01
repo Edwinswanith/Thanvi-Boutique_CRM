@@ -16,7 +16,7 @@ const alert = (id: string, from: string, to: string, age: number): HeadTransferA
 });
 const home = (patch: Partial<HeadHomeData> = {}): HeadHomeData => ({
   generatedAt: new Date(NOW).toISOString(), focus: null, locations: [], onTheRoad: [], notSent: [],
-  requests: { total: 0, rows: [] }, missing: { total: 0, rows: [] }, counts: { total: 0, rows: [] }, receiving: null,
+  requests: { total: 0, rows: [] }, missing: { total: 0, rows: [] }, counts: { total: 0, rows: [] }, bills: null, receiving: null, webReceivingUnassigned: false,
   sales: null, orders: null, ...patch,
 });
 

@@ -18,6 +18,7 @@ import { getCatalogWorkspace } from "@/server/services/catalog";
 import { getDashboardActivity } from "@/server/services/dashboardActivity";
 import { getGodownHome } from "@/server/services/godownHome";
 import { getHeadHome } from "@/server/services/headHome";
+import { getOwnerMoney } from "@/server/services/ownerHome";
 import { getReceivingHome } from "@/server/services/receivingHome";
 import { getSalesHome } from "@/server/services/salesHome";
 import { myLocations, type LocationOption } from "@/server/services/myLocations";
@@ -109,6 +110,11 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
           links={{ bill: linkAt("/admin/billing"), invoices: "/admin/billing/invoices", find: has("/admin/inventory") ? "/admin/inventory" : undefined }} />
       </>
     );
+  }
+
+  if (isOwnerAdmin(actor.role) && can(actor, "dashboard.view")) {
+    const [home, money] = await Promise.all([getHeadHome(actor, selected?.id), getOwnerMoney(actor, selected?.id)]);
+    return <HeadHome initial={home} money={money} roleName={actor.role.name} receiveHref={receiving ? linkAt("/admin/inventory/receive") : undefined} />;
   }
 
   if (actor.role.slug === "manager-head" && can(actor, "dashboard.view")) {

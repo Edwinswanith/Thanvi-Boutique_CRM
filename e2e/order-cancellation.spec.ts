@@ -39,7 +39,7 @@ test("a staff cancellation returns a COD order's piece to the shop", async ({ pa
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByRole("heading", { name: "Website orders", exact: true })).toBeVisible();
-  await expect(page.getByText("Test COD pending", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Website orders" }).getByText("Payment pending", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Online orders", exact: true }).click();
   const order = page.getByRole("row").filter({ hasText: "Cancellation QA" });
   await expect(order.getByRole("link", { name: "Test invoice", exact: true })).toBeVisible();

@@ -11,6 +11,7 @@ function Pill({ tone, children }: { tone: "ok" | "wait" | "bad" | "plain" | "tra
 }
 
 function Route({ decision }: { decision: HeadDecision }) {
+  if (decision.kind === "bill") return <span className="font-semibold">{decision.at?.name}</span>;
   if (decision.at) return <span className="flex items-center gap-1.5 font-semibold"><PlaceIcon type="godown" />{decision.at.name}</span>;
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-1.5 font-semibold">
@@ -25,6 +26,7 @@ function Amount({ decision }: { decision: HeadDecision }) {
   const n = decision.amount;
   if (decision.kind === "request") return <>{<b className="code">{n}</b>} {n === 1 ? "piece" : "pieces"} · {plural(decision.products, "product")}</>;
   if (decision.kind === "missing") return n ? <><b className="code text-madder">{n}</b> {n === 1 ? "piece" : "pieces"} missing</> : <>Differences to review</>;
+  if (decision.kind === "bill") return <><b className="code">{n}</b> {n === 1 ? "piece" : "pieces"} received, no amount yet</>;
   if (decision.kind === "count") return <><b className="code">{n}</b> {n === 1 ? "difference" : "differences"}</>;
   return <><b className="code">{n}</b> {n === 1 ? "piece" : "pieces"} awaiting receipt</>;
 }
@@ -37,10 +39,11 @@ function supplyPill(decision: HeadDecision) {
     : <Pill tone="bad">{source} has {decision.available} of {decision.amount}</Pill>;
 }
 
-const ACTION: Record<HeadDecision["kind"], string> = { request: "Review request", missing: "Review", count: "Review count", receive: "Receive transfer" };
+const ACTION: Record<HeadDecision["kind"], string> = { request: "Review request", missing: "Review", count: "Review count", receive: "Receive transfer", bill: "Enter amount" };
 
 function Row({ decision, start, now }: { decision: HeadDecision; start: boolean; now: number }) {
-  const href = decision.kind === "count" ? "/admin/inventory/counts/" + decision.id : "/admin/transfers/" + decision.id;
+  const href = decision.kind === "count" ? "/admin/inventory/counts/" + decision.id
+    : decision.kind === "bill" ? "/admin/payables?status=draft" : "/admin/transfers/" + decision.id;
   const short = decision.kind === "request" && decision.available !== null && decision.available < decision.amount;
   const action = decision.kind === "receive" && !decision.canAct ? "View incoming transfer" : ACTION[decision.kind];
   return (
@@ -75,6 +78,10 @@ export const HEAD_CARDS: Record<HeadQueueKey, { title: string; sub: string; empt
   missing: {
     title: "Missing pieces", sub: "Transfers that arrived short", empty: "No missing pieces to review.", all: "/admin/transfers?queue=differences",
     tint: "bg-madder-wash text-madder", icon: <path d="M12 8v5M12 16.5v.5M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />,
+  },
+  bills: {
+    title: "Vendor bills need an amount", sub: "Received without a cost price · owner only", empty: "Every vendor bill has an amount.", all: "/admin/payables?status=draft",
+    tint: "bg-maroon-wash text-maroon", icon: <path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" />,
   },
   counts: {
     title: "Stock count differences", sub: "Counts that did not match the system", empty: "No counts to review.", all: "/admin/inventory/counts",

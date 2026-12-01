@@ -335,7 +335,7 @@ test("godown counts a piece and the owner approves the difference", async ({ bro
     await expect(staff.getByRole("button", { name: "Approve adjustment" })).toHaveCount(0);
 
     await signIn(owner, "owner");
-    const pending = owner.getByRole("region", { name: "Stock counts to review" }).getByRole("link", { name: /Godown 1/ });
+    const pending = owner.getByRole("region", { name: "Stock count differences" }).getByRole("link").filter({ hasText: "Godown 1" });
     await pending.click();
     await owner.getByRole("button", { name: "Approve adjustment" }).click();
     await expect(owner.getByText("Approved by")).toBeVisible();

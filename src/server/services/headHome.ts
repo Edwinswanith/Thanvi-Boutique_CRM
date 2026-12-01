@@ -8,7 +8,7 @@ import { Transfer, type TransferDoc } from "@/models/Transfer";
 import { can, type Actor } from "@/server/actor";
 import { assertLocation, locationFilter, oid } from "@/server/scope";
 import { DEMO_INVOICE_PREFIX } from "./analytics";
-import { countDecisions, transferDecisions } from "./headDecisions";
+import { billDecisions, countDecisions, transferDecisions } from "./headDecisions";
 import { stockSummary } from "./stock";
 import { transferScope } from "./transfers";
 
@@ -99,13 +99,14 @@ async function orders(actor: Actor, locationId?: string) {
 export async function getHeadHome(actor: Actor, locationId?: string, now = new Date()): Promise<HeadHomeData> {
   if (locationId) assertLocation(actor, locationId);
   const map = await places();
-  const [stock, alerts, decisions, counts, money, online] = await Promise.all([
+  const [stock, alerts, decisions, counts, money, online, bills] = await Promise.all([
     can(actor, "inventory.view") ? stockSummary(actor) : [],
     transferAlerts(actor, map, locationId, now),
     transferDecisions(actor, locationId),
     countDecisions(actor, locationId),
     sales(actor, map, locationId, now),
     orders(actor, locationId),
+    billDecisions(actor, locationId),
   ]);
   const locations: HeadLocation[] = stock.map((row) => ({
     id: row.locationId, code: row.code, name: row.name, type: row.type as HeadLocation["type"],
@@ -119,6 +120,7 @@ export async function getHeadHome(actor: Actor, locationId?: string, now = new D
     ...alerts,
     ...decisions,
     counts,
+    bills,
     sales: money.sales,
     orders: online,
   };

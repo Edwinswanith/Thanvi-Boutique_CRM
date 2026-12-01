@@ -4,6 +4,7 @@ import { Location } from "@/models/Location";
 import { StockCount } from "@/models/StockCount";
 import { Transfer } from "@/models/Transfer";
 import { getHeadHome } from "@/server/services/headHome";
+import { getOwnerMoney } from "@/server/services/ownerHome";
 import { receiveStock } from "@/server/services/receiving";
 import { approveTransfer, createTransfer, dispatchTransfer, receiveTransfer } from "@/server/services/transfers";
 import { createVendor } from "@/server/services/vendors";
@@ -92,5 +93,28 @@ describe("Manager Head Home", () => {
     expect(atShop2.requests?.total).toBe(0);
     expect((await getHeadHome(head, id("SH1"))).requests?.rows[0]).toMatchObject({ ref: request.ref });
     await expect(getHeadHome(shop1, id("SH2"))).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("Owner Home", () => {
+  it("adds owner-only vendor bills and money, and keeps staff receiving off the owner's decisions", async () => {
+    const { owner, head, id } = await fixture();
+    const vendor = await createVendor(owner, { name: "Draft bill weaver" });
+    // Received without a cost price: the vendor bill waits for an amount.
+    const unpriced = await receiveStock(owner, { name: "Unpriced Silk", hsn: "5007", category: "Silk saree", quantity: 4, mrp: 3000, locationId: id("GD1"), vendorId: vendor.id });
+    const transfer = await createTransfer(owner, { fromLocationId: id("GD1"), toLocationId: id("GD2"), direct: true });
+    await dispatchTransfer(owner, transfer.id, { codes: unpriced.codes.slice(0, 1) });
+
+    const ownerHome = await getHeadHome(owner);
+    // The fixture's own delivery has no cost price either, so two bills wait for an amount.
+    expect(ownerHome.bills?.total).toBe(2);
+    expect(ownerHome.bills?.rows).toContainEqual(expect.objectContaining({ kind: "bill", ref: unpriced.receiptRef, amount: 4, at: expect.objectContaining({ name: "Draft bill weaver" }) }));
+    expect(ownerHome.receiving).toBeNull();
+    expect((await getHeadHome(head)).bills).toBeNull();
+
+    const money = await getOwnerMoney(owner);
+    expect(money.dues).toMatchObject({ drafts: 2 });
+    expect(money.forecast).toMatchObject({ total: expect.any(Number), low: expect.any(Number), high: expect.any(Number) });
+    await expect(getOwnerMoney(head)).resolves.toMatchObject({ dues: null, margin: null });
   });
 });

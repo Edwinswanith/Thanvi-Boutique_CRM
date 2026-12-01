@@ -1,6 +1,10 @@
 import { discrepancyProgress, SHORTAGE_REASON_LABEL } from "@/lib/transferDiscrepancy";
 import type { HeadDecision, HeadPlace, HeadQueue } from "@/lib/headHome";
+import { isOwnerAdmin } from "@/lib/rbac/permissions";
+import { Location } from "@/models/Location";
 import { StockCount } from "@/models/StockCount";
+import { Vendor } from "@/models/Vendor";
+import { VendorBill } from "@/models/VendorBill";
 import { can, type Actor } from "@/server/actor";
 import { locationFilter, oid } from "@/server/scope";
 import { listTransferTasks, type TransferTaskRow } from "./transferQueues";
@@ -59,7 +63,7 @@ const oldestFirst = (a: HeadDecision, b: HeadDecision) => Date.parse(a.since) - 
  * who sees what (approvals, discrepancies, E-Commerce receipts) is unchanged.
  */
 export async function transferDecisions(actor: Actor, locationId?: string) {
-  if (!can(actor, "transfers.view")) return { requests: null, missing: null, receiving: null };
+  if (!can(actor, "transfers.view")) return { requests: null, missing: null, receiving: null, webReceivingUnassigned: false };
   const tasks = await listTransferTasks(actor, locationId, QUEUE_LIMIT);
   const views = new Map([...tasks.rows, ...tasks.monitoring].map((row) => [row.transfer.id, row.transfer]));
   const byStatus = (status: TransferView["status"]) => tasks.rows.filter((row) => row.transfer.status === status);
@@ -69,7 +73,9 @@ export async function transferDecisions(actor: Actor, locationId?: string) {
   return {
     requests: can(actor, "transfers.approve") ? queue(await withAvailability(requests, views)) : null,
     missing: can(actor, "transfers.resolve") ? queue(missingRows) : null,
-    receiving: receiving.length ? queue(receiving) : null,
+    // Receiving is staff work. The Owner holds every permission, so it stays off the Owner's decision list.
+    receiving: receiving.length && !isOwnerAdmin(actor.role) ? queue(receiving) : null,
+    webReceivingUnassigned: tasks.webReceivingUnassigned,
   };
 }
 
@@ -87,4 +93,27 @@ export async function countDecisions(actor: Actor, locationId?: string): Promise
     products: 0, available: null, canAct: true,
     detail: [count.sku ? "SKU " + count.sku : "", count.binCode ? "bin " + count.binCode : ""].filter(Boolean).join(" · "),
   })));
+}
+
+/** Owner only: deliveries billed without a cost price, waiting for an amount. */
+export async function billDecisions(actor: Actor, locationId?: string): Promise<HeadQueue | null> {
+  if (!can(actor, "payables.view") || !can(actor, "payables.edit")) return null;
+  const scope = locationId ? { locationId: oid(locationId, "location") } : locationFilter(actor);
+  const bills = await VendorBill.find({ ...scope, status: "draft" }).select("number vendorId locationId receiptRef quantity description createdAt")
+    .sort({ createdAt: 1, _id: 1 }).limit(QUEUE_LIMIT).lean();
+  const [vendors, locations] = await Promise.all([
+    Vendor.find({ _id: { $in: bills.map((bill) => bill.vendorId) } }).select("name").lean(),
+    Location.find({ _id: { $in: bills.map((bill) => bill.locationId) } }).select("code name type").lean(),
+  ]);
+  const nameOf = (list: { _id: unknown; name: string }[], id: unknown) => list.find((doc) => String(doc._id) === String(id))?.name ?? "";
+  return queue(bills.map((bill) => {
+    const at = locations.find((doc) => String(doc._id) === String(bill.locationId));
+    return {
+      id: String(bill._id), ref: bill.receiptRef || bill.number, kind: "bill", from: null, to: null,
+      at: { id: String(bill.locationId), code: at?.code ?? "", name: nameOf(vendors, bill.vendorId) || "Vendor", type: null },
+      since: (bill as { createdAt?: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
+      amount: bill.quantity, products: 1, available: null, canAct: true,
+      detail: `${bill.description ? bill.description + " · " : ""}received at ${at?.name ?? "a godown"}`,
+    } satisfies HeadDecision;
+  }));
 }

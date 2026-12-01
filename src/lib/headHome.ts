@@ -34,7 +34,7 @@ export interface HeadTransferAlert {
 export interface HeadDecision {
   id: string;
   ref: string;
-  kind: "request" | "missing" | "count" | "receive";
+  kind: "request" | "missing" | "count" | "receive" | "bill";
   from: HeadPlace | null;
   to: HeadPlace | null;
   /** Count location for stock counts. */
@@ -77,15 +77,19 @@ export interface HeadHomeData {
   requests: HeadQueue | null;
   missing: HeadQueue | null;
   counts: HeadQueue | null;
+  /** Owner only: vendor bills for deliveries received without a cost price. */
+  bills: HeadQueue | null;
   /** Stock arriving where this role receives or monitors (E-Commerce today). */
   receiving: HeadQueue | null;
+  /** WEB stock is waiting and nobody is assigned to receive it (shown to roles that manage roles). */
+  webReceivingUnassigned: boolean;
   sales: HeadSales | null;
   /** Test-checkout website orders; null when there are none or the role cannot see orders. */
   orders: { confirmed: number; pending: number; paid: number } | null;
 }
 
-export type HeadQueueKey = "requests" | "missing" | "counts" | "receiving";
-export const HEAD_QUEUES: readonly HeadQueueKey[] = ["requests", "missing", "counts", "receiving"];
+export type HeadQueueKey = "requests" | "missing" | "bills" | "counts" | "receiving";
+export const HEAD_QUEUES: readonly HeadQueueKey[] = ["requests", "missing", "bills", "counts", "receiving"];
 
 const DAY_MS = 86_400_000;
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -114,7 +118,7 @@ export function oldestDecision(home: HeadHomeData): { queue: HeadQueueKey; decis
 }
 
 const QUEUE_NOUN: Record<HeadQueueKey, string> = {
-  requests: "request", missing: "missing-piece review", counts: "stock count", receiving: "receipt",
+  requests: "request", missing: "missing-piece review", bills: "vendor bill", counts: "stock count", receiving: "receipt",
 };
 
 export function headSummary(home: HeadHomeData, now = Date.now()): { lead: string; rest: string } {
@@ -148,4 +152,12 @@ export function problemsAt(home: HeadHomeData, locationId: string, now = Date.no
 
 export function pctChange(current: number, previous: number): number | null {
   return previous > 0 ? Math.round(((current - previous) / previous) * 100) : null;
+}
+
+/** Owner-only money panels on the Owner Home (all figures in paise). */
+export interface OwnerMoney {
+  /** Gross margin over the last 30 days; `coveredPct` = share of sales with a known cost price. */
+  margin: { pct: number; coveredPct: number } | null;
+  forecast: { total: number; low: number; high: number; confidence: "low" | "medium" | "high"; basisDays: number };
+  dues: { pending: number; overdue: number; overdueBills: number; drafts: number; paidLast30: number; top: { name: string; pending: number }[]; includesSample: boolean } | null;
 }

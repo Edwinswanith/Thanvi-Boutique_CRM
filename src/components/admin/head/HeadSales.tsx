@@ -12,21 +12,21 @@ function Change({ current, previous, against }: { current: number; previous: num
   );
 }
 
-export function HeadSalesPanel({ sales, focusName }: { sales: Sales; focusName?: string }) {
+export function HeadSalesPanel({ sales, focusName, barsOnly = false }: { sales: Sales; focusName?: string; barsOnly?: boolean }) {
   const max = Math.max(1, ...sales.byLocation.map((row) => row.amount));
   return (
     <section aria-labelledby="hd-sales" className="panel p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="hd-sales" className="display text-xl">Sales{focusName ? " · " + focusName : ""}</h2>
-        <span className="text-xs text-ink-soft">Sales only · no cost or margin{sales.includesSample ? " · includes sample sales" : ""}</span>
+        <h2 id="hd-sales" className="display text-xl">{barsOnly ? "Sales by location" : "Sales"}{focusName ? " · " + focusName : ""}</h2>
+        <span className="text-xs text-ink-soft">{barsOnly ? "Last 7 days" : "Sales only · no cost or margin"}{sales.includesSample ? " · includes sample sales" : ""}</span>
       </div>
-      <dl className="mt-3 mb-4 grid grid-cols-2 gap-3">
+      {!barsOnly && <dl className="mt-3 mb-4 grid grid-cols-2 gap-3">
         <div><dt className="text-sm text-ink-soft">Today</dt><dd className="code text-2xl font-semibold">{formatINR(sales.today)}</dd><Change current={sales.today} previous={sales.yesterday} against="yesterday" /></div>
         <div><dt className="text-sm text-ink-soft">Last 7 days</dt><dd className="code text-2xl font-semibold">{formatINR(sales.week)}</dd><Change current={sales.week} previous={sales.previousWeek} against="the 7 days before" /></div>
-      </dl>
+      </dl>}
       {sales.byLocation.length > 0 && (
         <>
-          <p className="mb-1.5 text-xs text-ink-soft">Last 7 days by location</p>
+          {!barsOnly && <p className="mb-1.5 text-xs text-ink-soft">Last 7 days by location</p>}
           <ul className="grid gap-1.5" aria-label="Sales in the last 7 days by location">
             {sales.byLocation.map((row) => (
               <li key={row.id}>
@@ -52,7 +52,7 @@ export function HeadOrdersPanel({ orders }: { orders: NonNullable<HeadHomeData["
     <section aria-labelledby="hd-orders" className="panel p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="hd-orders" className="display text-xl">Website orders</h2>
-        <Link href="/admin/orders" className="text-sm font-semibold underline underline-offset-4">Open orders</Link>
+        <Link href="/admin/orders" className="text-sm font-semibold underline underline-offset-4">Online orders</Link>
       </div>
       <dl className="my-3 grid grid-cols-3 gap-2.5">
         {states.map(([label, value, waiting]) => (
