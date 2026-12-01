@@ -9,6 +9,7 @@ import { HeadHome } from "@/components/admin/head/HeadHome";
 import { SetupHome } from "@/components/admin/setup/SetupHome";
 import { ReceivingHome } from "@/components/admin/receiving/ReceivingHome";
 import { SalesHome } from "@/components/admin/sales/SalesHome";
+import { ShopHome } from "@/components/admin/shop/ShopHome";
 import { VendorHome } from "@/components/admin/vendor/VendorHome";
 import { formatINR } from "@/lib/money";
 import { isOwnerAdmin } from "@/lib/rbac/permissions";
@@ -23,6 +24,7 @@ import { getOwnerMoney } from "@/server/services/ownerHome";
 import { getReceivingHome } from "@/server/services/receivingHome";
 import { getSalesHome } from "@/server/services/salesHome";
 import { getSetupHome } from "@/server/services/setupHome";
+import { getShopHome, shopLocation } from "@/server/services/shopHome";
 import { myLocations, type LocationOption } from "@/server/services/myLocations";
 import { payablesSummary } from "@/server/services/payables";
 import { pendingCountReviews } from "@/server/services/stockCounts";
@@ -32,7 +34,7 @@ export const metadata: Metadata = { title: "Home" };
 const desks = {
   owner: { title: "Business overview", description: "Check stock, sales and work that needs your approval." },
   "manager-head": { title: "Operations overview", description: "Review transfers, stock and sales across your locations." },
-  manager: { title: "Shop desk", description: "Receive transfers, check stock and review your shop’s sales." },
+  manager: { title: "Shop desk", description: "Pick your shop to see its stock, requests and sales." },
   salesperson: { title: "Sales counter", description: "Start a bill, find a piece or open one of your invoices." },
   "content-editor": { title: "Website catalog", description: "Prepare listings, update photos and publish products." },
 } as const;
@@ -116,6 +118,25 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
 
   if (actor.role.slug === "manager-head" && can(actor, "dashboard.view")) {
     return <HeadHome initial={await getHeadHome(actor, selected?.id)} roleName={actor.role.name} />;
+  }
+
+  if (actor.role.slug === "manager" && can(actor, "dashboard.view") && await shopLocation(actor, selected?.id)) {
+    const home = await getShopHome(actor, selected?.id);
+    return (
+      <>
+        {locations.length > 1 && <ScopeBar actor={actor} scopeLabel={scopeLabel} locations={locations} selected={selected} />}
+        <ShopHome initial={home} locationId={selected?.id} greeting={greetingNow()} roleName={actor.role.name} links={{
+          request: has("/admin/transfers") && can(actor, "transfers.create") ? linkAt("/admin/transfers?mode=request") : undefined,
+          incoming: linkAt("/admin/transfers?queue=incoming"),
+          requests: linkAt("/admin/transfers?queue=open"),
+          inventory: linkAt("/admin/inventory"),
+          bill: has("/admin/billing") && can(actor, "sales.create") ? linkAt("/admin/billing") : undefined,
+          invoices: has("/admin/billing/invoices") ? "/admin/billing/invoices" : undefined,
+          counts: has("/admin/inventory/counts") && can(actor, "counts.create") ? linkAt("/admin/inventory/counts") : undefined,
+          location: selected?.id,
+        }} />
+      </>
+    );
   }
 
   if (actor.role.slug === "godown-staff" && receiving) {

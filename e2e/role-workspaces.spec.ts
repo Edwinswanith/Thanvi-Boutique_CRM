@@ -16,7 +16,7 @@ const roles: { user: User; home: string | RegExp; menu: string[]; allowed: strin
   { user: "owner", home: "Business overview", menu: ["Home", "Inventory", "Sales", "Reports", "Settings"], allowed: "/admin/settings/users", denied: "" },
   { user: "superAdmin", home: "Configuration desk", menu: ["Home", "Settings"], allowed: "/admin/settings/stores", denied: "/admin/inventory" },
   { user: "head", home: "Operations overview", menu: ["Home", "Inventory", "Sales", "Reports"], allowed: "/admin/reports", denied: "/admin/settings/users" },
-  { user: "manager", home: "Shop desk", menu: ["Home", "Inventory", "Sales", "Reports"], allowed: "/admin/transfers", denied: "/admin/orders" },
+  { user: "manager", home: /^Good (morning|afternoon|evening)$/, menu: ["Home", "Inventory", "Sales", "Reports"], allowed: "/admin/transfers", denied: "/admin/orders" },
   { user: "salesperson", home: /^Good (morning|afternoon|evening)$/, menu: ["Home", "Inventory", "Sales"], allowed: "/admin/billing/invoices", denied: "/admin/reports" },
   { user: "godownReceiving", home: /^Good (morning|afternoon|evening)$/, menu: ["Home", "Inventory"], allowed: "/admin/inventory/receive", denied: "/admin/inventory/vendors" },
   { user: "godownDistribution", home: /^Good (morning|afternoon|evening)$/, menu: ["Home", "Inventory"], allowed: "/admin/transfers?queue=incoming", denied: "/admin/inventory/receive" },

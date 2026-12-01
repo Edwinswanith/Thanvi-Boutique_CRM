@@ -252,6 +252,19 @@ html.js [data-reveal].is-visible { opacity: 1; transform: none; }
 .gd-scene-receiving .gd-home .gd-art { max-width: 232px; }
 .gd-scene-receiving .gd-home > .gd-pointer { bottom: auto; top: 34%; left: 60%; }
 .gd-bubble-late { border-color: #f0b4ab; color: var(--madder); }
+.gd-scene-shop { grid-template-columns: minmax(0,1fr) minmax(0,1.5fr) minmax(0,2.2fr); }
+.gd-scene-shop .gd-home .gd-art { max-width: 320px; }
+.gd-scene-shop .gd-source .gd-art { max-width: 170px; }
+.gd-scene-shop .gd-home > .gd-pointer { bottom: auto; top: 46%; left: 58%; }
+.gd-shop-sale { position: absolute; right: 2%; top: 30%; z-index: 2; }
+.gd-scene-shop a.gd-bubble:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sm-steps { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); margin-top: .6rem; }
+.sm-steps::before { content: ""; position: absolute; left: 8px; right: calc(25% - 8px); top: 7px; height: 2px; background: var(--line-strong); }
+.sm-steps li { position: relative; padding-top: 1.25rem; font-size: .72rem; color: var(--ink-soft); }
+.sm-steps i { position: absolute; left: 0; top: 0; width: 16px; height: 16px; border-radius: 50%; background: var(--card); border: 2px solid var(--line-strong); }
+.sm-steps .sm-done i { background: var(--leaf); border-color: var(--leaf); }
+.sm-steps .sm-now i { background: var(--gold-wash); border-color: var(--gold-bright); }
+.sm-steps .sm-done, .sm-steps .sm-now { color: var(--ink); font-weight: 600; }
 .gd-start { animation: gd-nudge 1.2s ease-in-out 6; }
 .gd-live { animation: gd-ping .9s ease-out 1; }
 .gd-progress { transition: width .6s ease; }
