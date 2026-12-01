@@ -113,12 +113,36 @@ async function invoiceTotals(vendorId: Types.ObjectId) {
   return totals ?? { billed: 0, paid: 0, outstanding: 0, overdue: 0, drafts: 0, samples: 0 };
 }
 
+/** Where a delivery's bill stands, for the Home tracker: received → billed → paid. */
+export type DeliveryBillStage = "none" | "draft" | "unpaid" | "partial" | "paid";
+
+const HOME_OPEN_BILLS = 20;
+
 export async function getVendorDashboard(actor: Actor) {
   const supplier = await ownSupplier(actor);
   if (!supplier) return null;
-  const [deliveries, invoices] = await Promise.all([receiptPage(supplier._id, 1, 3), invoiceTotals(supplier._id)]);
-  return { supplierName: supplier.name, deliveries, invoices };
+  const vendorId = supplier._id;
+  const [deliveries, invoices, open, last] = await Promise.all([
+    receiptPage(vendorId, 1, 4),
+    invoiceTotals(vendorId),
+    VendorBill.find({ vendorId, status: { $in: ["draft", "unpaid", "partial"] } }, invoiceFields)
+      .sort({ dueDate: 1, _id: 1 }).limit(HOME_OPEN_BILLS).lean(),
+    VendorPayment.findOne({ vendorId }, "amount mode reference paidAt").sort({ paidAt: -1, _id: -1 }).lean(),
+  ]);
+  const bills = await VendorBill.find({ vendorId, receiptRef: { $in: deliveries.rows.map((row) => row.receiptRef) } }, "receiptRef sku status").lean();
+  const stage = new Map(bills.map((bill) => [bill.receiptRef + "|" + bill.sku, bill.status as DeliveryBillStage]));
+  return {
+    supplierName: supplier.name,
+    supplierCode: supplier.code,
+    generatedAt: new Date().toISOString(),
+    deliveries: { ...deliveries, rows: deliveries.rows.map((row) => ({ ...row, bill: stage.get(row.receiptRef + "|" + row.sku) ?? ("none" as DeliveryBillStage) })) },
+    invoices,
+    openBills: open.map((bill) => invoiceView(bill)),
+    lastPayment: last ? { amount: last.amount, mode: last.mode, reference: last.reference ?? "", paidAt: last.paidAt.toISOString() } : null,
+  };
 }
+
+export type VendorDashboard = NonNullable<Awaited<ReturnType<typeof getVendorDashboard>>>;
 
 export interface VendorInvoice {
   id: string;

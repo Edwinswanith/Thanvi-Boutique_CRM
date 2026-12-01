@@ -30,14 +30,53 @@ const GROUPS: { status: CatalogStatus; title: string; count: keyof Summary; href
 const RECEIPT_KIND: Record<WebReceiptKind, { label: string; message: string; style: string; manual: boolean }> = {
   new: { label: "New product", message: "Stock received. Prepare the website listing before publishing.", style: "border-gold/50 bg-gold-wash text-ink", manual: true },
   draft: { label: "Draft listing", message: "Stock received. Continue preparing the existing listing.", style: "border-gold/50 bg-gold-wash text-ink", manual: true },
-  restocked: { label: "Restocked", message: "Website stock updated automatically. No content editing or publishing required.", style: "border-leaf/30 bg-leaf-wash text-leaf", manual: false },
-  back_in_stock: { label: "Back in stock", message: "Product availability has been restored automatically.", style: "border-leaf/30 bg-leaf-wash text-leaf", manual: false },
-  listed: { label: "Published", message: "This stock arrived before the listing went live. Website stock now updates automatically.", style: "border-leaf/30 bg-leaf-wash text-leaf", manual: false },
+  restocked: { label: "Restocked", message: "Updated automatically.", style: "border-leaf/30 bg-leaf-wash text-leaf", manual: false },
+  back_in_stock: { label: "Back in stock", message: "Restored automatically.", style: "border-leaf/30 bg-leaf-wash text-leaf", manual: false },
+  listed: { label: "Published", message: "Arrived before the listing went live. Updated automatically.", style: "border-leaf/30 bg-leaf-wash text-leaf", manual: false },
 };
 
 const linkStyle = "font-semibold underline decoration-line-strong underline-offset-4 hover:decoration-ink";
 
-export function ContentEditorHome({ summary, tasks, receipts }: CatalogWorkspace) {
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** One plain line under the title: what needs the editor, or that nothing does. */
+function headline(summary: Summary) {
+  const parts = [summary.ready ? `${summary.ready} new to prepare` : "", summary.drafts ? `${plural(summary.drafts, "draft")} to finish` : ""].filter(Boolean);
+  const waiting = summary.ready + summary.drafts;
+  return waiting
+    ? `${plural(waiting, "product")} ${waiting === 1 ? "needs" : "need"} you: ${parts.join(", ")}.`
+    : "You're up to date. Live listings update their stock by themselves.";
+}
+
+/** Optional publish-checklist items still missing on live listings. */
+function ListingQuality({ quality }: { quality: CatalogWorkspace["quality"] }) {
+  if (!quality.live) return null;
+  const rows = [
+    { label: "Fewer than 3 photos", count: quality.fewPhotos },
+    { label: "No short description", count: quality.noShort },
+    { label: "No search title or description", count: quality.noSearch },
+  ];
+  return (
+    <section aria-labelledby="catalog-quality" className="panel mt-6 p-5">
+      <h2 id="catalog-quality" className="display text-xl">Make live listings better</h2>
+      <p className="mt-1 text-sm text-ink-soft">Optional items from the publish checklist. Fuller listings sell better and show up better in search.</p>
+      <ul className="mt-3 divide-y divide-line">
+        {rows.map((row) => (
+          <li key={row.label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 py-3 text-sm">
+            <span className="font-semibold">{row.count ? row.label : <><span className="text-leaf" aria-hidden>✓ </span>{row.label}: none</>}</span>
+            <span className="text-ink-soft"><span className="code text-ink">{row.count}</span> of {quality.live}</span>
+            <span className="col-span-2 h-1.5 overflow-hidden rounded-full bg-ink/5" aria-hidden>
+              <span className="block h-full rounded-full bg-gold" style={{ width: `${((quality.live - row.count) / quality.live) * 100}%` }} />
+            </span>
+          </li>
+        ))}
+      </ul>
+      <Link href={live} className={"mt-2 inline-block text-sm " + linkStyle}>Open live listings</Link>
+    </section>
+  );
+}
+
+export function ContentEditorHome({ summary, tasks, receipts, quality }: CatalogWorkspace) {
   const inStock = summary.live - summary.outOfStock;
   const cards = [
     { label: "Published products", value: summary.live, hint: `Visible to customers${summary.outOfStock ? ` · ${inStock} in stock, ${summary.outOfStock} out of stock` : ""}`, href: live, tone: "neutral" },
@@ -51,7 +90,7 @@ export function ContentEditorHome({ summary, tasks, receipts }: CatalogWorkspace
 
   return (
     <>
-      <PageHeader title="Website catalog" description="Prepare new products for the website and finish draft listings. Stock for published products updates by itself."
+      <PageHeader title="Website catalog" description={headline(summary)}
         actions={(
           <div className="flex flex-wrap gap-2">
             <Link href={catalog} className="btn btn-primary min-h-11">Open catalog</Link>
@@ -88,12 +127,10 @@ export function ContentEditorHome({ summary, tasks, receipts }: CatalogWorkspace
             {waiting > 0 && <p className="text-sm text-ink-soft">{waiting} {waiting === 1 ? "product needs" : "products need"} content work</p>}
           </div>
           {groups.length === 0 ? (
-            <div className="panel px-5 py-6 text-sm text-ink-soft">
-              <p className="display text-lg text-ink">All products are up to date</p>
-              <p className="mt-1">There are no new products or incomplete listings that require your attention.</p>
-              <p className="mt-1">Existing published products update their stock automatically.</p>
-              <Link href={catalog} className="btn btn-ghost mt-4 min-h-11">Open catalog</Link>
-            </div>
+            <p className="panel px-5 py-4 text-sm text-ink-soft">
+              <span className="mr-2 rounded bg-leaf-wash px-2 py-0.5 text-xs font-semibold text-leaf">All clear</span>
+              No new products or drafts. A new product appears here as soon as its stock reaches the website.
+            </p>
           ) : (
             <div className="space-y-5">
               {groups.map((group) => (
@@ -109,12 +146,16 @@ export function ContentEditorHome({ summary, tasks, receipts }: CatalogWorkspace
               ))}
             </div>
           )}
+          <ListingQuality quality={quality} />
         </section>
 
         <aside aria-labelledby="catalog-stock-updates">
           <div className="mb-3">
             <h2 id="catalog-stock-updates" className="display text-xl">Recent inventory updates</h2>
             <p className="text-sm text-ink-soft">Stock received at the WEB location. Quantities are read-only here.</p>
+            {receipts.some((receipt) => !RECEIPT_KIND[receipt.kind].manual) && (
+              <p className="mt-2 rounded-lg bg-leaf-wash px-3 py-2 text-xs font-semibold text-leaf">✓ Published products update their stock by themselves. Only gold rows need you.</p>
+            )}
           </div>
           {receipts.length === 0 ? (
             <p className="panel px-5 py-5 text-sm text-ink-soft">Confirmed WEB stock receipts will appear here.</p>
@@ -166,7 +207,7 @@ function TaskCard({ task }: { task: Task }) {
 function ReceiptRow({ receipt }: { receipt: Receipt }) {
   const kind = RECEIPT_KIND[receipt.kind];
   return (
-    <li className="flex gap-3 px-4 py-3 sm:px-5" data-kind={receipt.kind}>
+    <li className={"flex gap-3 px-4 py-3 sm:px-5 " + (kind.manual ? "bg-gold-wash/40" : "")} data-kind={receipt.kind}>
       <Thumb photoId={receipt.photoId} className="h-16 w-12" />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">

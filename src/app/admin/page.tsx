@@ -7,6 +7,7 @@ import { DashboardActivityPanel } from "@/components/admin/dashboard/DashboardAc
 import { GodownHome } from "@/components/admin/godown/GodownHome";
 import { HeadHome } from "@/components/admin/head/HeadHome";
 import { ReceivingHome } from "@/components/admin/receiving/ReceivingHome";
+import { SalesHome } from "@/components/admin/sales/SalesHome";
 import { VendorHome } from "@/components/admin/vendor/VendorHome";
 import { formatINR } from "@/lib/money";
 import { isOwnerAdmin } from "@/lib/rbac/permissions";
@@ -18,6 +19,7 @@ import { getDashboardActivity } from "@/server/services/dashboardActivity";
 import { getGodownHome } from "@/server/services/godownHome";
 import { getHeadHome } from "@/server/services/headHome";
 import { getReceivingHome } from "@/server/services/receivingHome";
+import { getSalesHome } from "@/server/services/salesHome";
 import { myLocations, type LocationOption } from "@/server/services/myLocations";
 import { payablesSummary } from "@/server/services/payables";
 import { pendingCountReviews } from "@/server/services/stockCounts";
@@ -98,6 +100,16 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
   const profile = desks[actor.role.slug as keyof typeof desks] ?? (actor.role.slug === "godown-staff"
     ? { title: receiving ? "Godown receiving" : "Godown distribution", description: receiving ? "Receive vendor stock, print labels and send pieces to the next location." : "Scan incoming pieces, then send stock to shops or WEB." }
     : { title: "Home", description: "Open a workspace to start your assigned work." });
+
+  if (actor.role.slug === "salesperson" && has("/admin/billing") && can(actor, "sales.view")) {
+    return (
+      <>
+        {locations.length > 1 && <ScopeBar actor={actor} scopeLabel={scopeLabel} locations={locations} selected={selected} />}
+        <SalesHome initial={await getSalesHome(actor, selected?.id)} locationId={selected?.id} greeting={greetingNow()} roleName={actor.role.name} userName={actor.name}
+          links={{ bill: linkAt("/admin/billing"), invoices: "/admin/billing/invoices", find: has("/admin/inventory") ? "/admin/inventory" : undefined }} />
+      </>
+    );
+  }
 
   if (actor.role.slug === "manager-head" && can(actor, "dashboard.view")) {
     return <HeadHome initial={await getHeadHome(actor, selected?.id)} roleName={actor.role.name} />;

@@ -78,6 +78,14 @@ describe("supplier portal", () => {
       deliveries: { totals: { deliveries: 3, pieces: 4 } },
       invoices: { billed: 170_000, paid: 100_000, outstanding: 70_000, overdue: 1, drafts: 1 },
     });
+    // Home: open bills by due date (the paid one drops out), the last payment and each delivery's bill stage.
+    expect(home!.openBills.map((bill) => [bill.reference, bill.status, bill.outstanding, bill.overdue])).toEqual([
+      ["SUP-A-101", "partial", 70_000, true],
+      [expect.any(String), "draft", null, false],
+    ]);
+    expect(home!.lastPayment).toMatchObject({ amount: 70_000, mode: "bank" });
+    expect(home!.deliveries.rows.find((row) => row.receiptRef === supplied.receiptRef)?.bill).toBe("partial");
+    expect(home!.deliveries.rows.find((row) => row.receiptRef === second.receiptRef)?.bill).toBe("paid");
     expect((await getVendorDeliveries(supplier, 1))?.rows).toContainEqual(expect.objectContaining({
       receiptRef: supplied.receiptRef, quantity: 2, location: "Godown 1", product: "Shared Silk Saree", sku: supplied.sku,
     }));

@@ -179,6 +179,8 @@ describe("content editor workspace", () => {
         { productId: draft, action: "Complete product details", detail: expect.stringMatching(/photo.*description/), availableQuantity: 1 },
       ],
       receipts: [],
+      // Both live listings have a single photo, so both miss the optional "3 or more photos" item.
+      quality: { live: 2, fewPhotos: 2 },
     });
     expect(await getPublishedBySlug("published-copper")).toMatchObject({ availableQuantity: 1 });
 

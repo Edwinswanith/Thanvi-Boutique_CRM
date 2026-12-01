@@ -72,10 +72,10 @@ test("the linked Vendor can read only their deliveries, invoices and payment his
     await expect(vendor.getByRole("heading", { name: "Vendor dashboard" })).toBeVisible();
     await expect(vendor.getByText(linked.name, { exact: true })).toBeVisible();
     const metric = (label: string) => vendor.getByText(label, { exact: true }).locator("..").locator("dd");
-    await expect(metric("Total deliveries")).toHaveText("1");
-    await expect(metric("Pieces received")).toHaveText("2");
-    await expect(metric("Outstanding payment")).toHaveText("₹79,400.00");
-    await expect(vendor.getByText("1 invoice awaits an amount")).toBeVisible();
+    await expect(vendor.getByTestId("vendor-deliveries")).toHaveText("1 delivery");
+    await expect(vendor.getByTestId("vendor-pieces")).toHaveText("2 pieces");
+    await expect(vendor.getByTestId("vendor-owed")).toHaveText("₹79,400.00");
+    await expect(vendor.getByTestId("vendor-drafts")).toContainText("1 bill being prepared by Thanvi");
     await vendor.getByRole("link", { name: "View deliveries" }).click();
     const deliveries = vendor.getByRole("table", { name: "Confirmed deliveries" });
     await expect(deliveries.getByRole("row").filter({ hasText: receiptRef })).toContainText(new RegExp("Godown 1.*" + sku + ".*2.*Received"));

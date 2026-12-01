@@ -30,7 +30,7 @@ export interface InvoiceRow {
   modes: string[];
 }
 
-function invoiceScope(actor: Actor) {
+export function invoiceScope(actor: Actor) {
   return { ...locationFilter(actor), ...(actor.role.slug === "salesperson" ? { salespersonId: new Types.ObjectId(actor.id) } : {}) };
 }
 

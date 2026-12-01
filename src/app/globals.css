@@ -331,4 +331,20 @@ html.js [data-reveal].is-visible { opacity: 1; transform: none; }
 }
 }
 
+/* ── Salesperson Home: today's bills as a thermal receipt ───────────── */
+@layer components {
+.sp-roll { padding-top: .25rem; }
+.sp-slot { height: 16px; margin: 0 6px; border-radius: 8px; background: var(--ink-2); box-shadow: inset 0 3px 4px rgba(0,0,0,.35); }
+.sp-receipt {
+  position: relative; margin: -8px 20px 0; padding: 22px 20px 30px; background: #fff; color: var(--ink);
+  box-shadow: 0 1px 0 var(--line-strong), 0 18px 30px -24px rgba(37,36,43,.5);
+  clip-path: polygon(0 0,100% 0,100% calc(100% - 10px),95% 100%,90% calc(100% - 10px),85% 100%,80% calc(100% - 10px),75% 100%,70% calc(100% - 10px),65% 100%,60% calc(100% - 10px),55% 100%,50% calc(100% - 10px),45% 100%,40% calc(100% - 10px),35% 100%,30% calc(100% - 10px),25% 100%,20% calc(100% - 10px),15% 100%,10% calc(100% - 10px),5% 100%,0 calc(100% - 10px));
+}
+.sp-rule { margin: 10px 0; border-top: 1.5px dashed var(--line-strong); }
+.sp-print { animation: sp-print .7s ease-out both; }
+@keyframes sp-print { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+@media (max-width: 639px) { .sp-receipt { margin: -8px 8px 0; padding: 20px 14px 28px; } }
+@media (prefers-reduced-motion: reduce) { .sp-print { animation: none; } }
+}
+
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }

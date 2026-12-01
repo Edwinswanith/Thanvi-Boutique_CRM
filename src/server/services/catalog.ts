@@ -308,6 +308,25 @@ function catalogTask(p: CatalogProduct) {
   };
 }
 
+/**
+ * Live listings missing the optional publish-checklist items (3+ photos, a short
+ * description, search title and description). Read-only; nothing is changed.
+ */
+async function listingQuality() {
+  const blank = (field: string) => ({ $eq: [{ $trim: { input: { $ifNull: [field, ""] } } }, ""] });
+  const [row] = await WebListing.aggregate<{ live: number; fewPhotos: number; noShort: number; noSearch: number }>([
+    { $match: { status: "published" } },
+    { $group: {
+      _id: null,
+      live: { $sum: 1 },
+      fewPhotos: { $sum: { $cond: [{ $lt: [{ $size: { $ifNull: ["$photoIds", []] } }, 3] }, 1, 0] } },
+      noShort: { $sum: { $cond: [blank("$shortDescription"), 1, 0] } },
+      noSearch: { $sum: { $cond: [{ $or: [blank("$seoTitle"), blank("$seoDescription")] }, 1, 0] } },
+    } },
+  ]);
+  return row ? { live: row.live, fewPhotos: row.fewPhotos, noShort: row.noShort, noSearch: row.noSearch } : { live: 0, fewPhotos: 0, noShort: 0, noSearch: 0 };
+}
+
 export async function getCatalogWorkspace(actor: Actor) {
   if (!can(actor, "catalog.view")) throw new AppError("You don't have permission to view the catalog", 403);
   const webId = await webLocationId();
@@ -317,7 +336,7 @@ export async function getCatalogWorkspace(actor: Actor) {
     ready: CatalogProduct[];
     drafts: CatalogProduct[];
   };
-  const [[result], receipts] = await Promise.all([
+  const [[result], receipts, quality] = await Promise.all([
     Product.aggregate<WorkspaceFacet>([
       ...catalogProducts(),
       ...catalogStock(webId),
@@ -328,6 +347,7 @@ export async function getCatalogWorkspace(actor: Actor) {
       } },
     ]),
     recentWebReceipts(webId),
+    listingQuality(),
   ]);
   const count = (status: CatalogStatus, hasStock?: boolean) => result.counts
     .filter(({ _id }) => _id.status === status && (hasStock === undefined || _id.hasStock === hasStock))
@@ -338,6 +358,7 @@ export async function getCatalogWorkspace(actor: Actor) {
     summary: { live: count("published"), ready: count("unlisted", true), drafts: count("draft"), outOfStock: count("published", false) },
     tasks: [...result.ready, ...result.drafts].map(catalogTask),
     receipts,
+    quality,
   };
 }
 
