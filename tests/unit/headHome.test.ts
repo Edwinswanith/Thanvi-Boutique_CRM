@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  headSummary, isLate, oldestDecision, packColumns, pctChange, problemsAt, waitingLabel,
+  decisionWeight, headSummary, isLate, oldestDecision, packColumns, pctChange, problemsAt, waitingLabel,
   type HeadDecision, type HeadHomeData, type HeadPlace, type HeadTransferAlert,
 } from "@/lib/headHome";
 
@@ -74,9 +74,16 @@ describe("Manager Head Home rules", () => {
 
 describe("packColumns", () => {
   it("puts each card in the shorter column, keeping priority order", () => {
-    const [left, right] = packColumns([{ id: "missing", rows: 3 }, { id: "bills", rows: 2 }, { id: "counts", rows: 1 }]);
+    const cards = [{ id: "missing", weight: decisionWeight(3) }, { id: "bills", weight: decisionWeight(2) }, { id: "counts", weight: decisionWeight(1) }];
+    const [left, right] = packColumns(cards);
     expect(left.map((card) => card.id)).toEqual(["missing"]);
     expect(right.map((card) => card.id)).toEqual(["bills", "counts"]);
-    expect(packColumns([{ id: "a", rows: 1 }])).toEqual([[{ id: "a", rows: 1 }], []]);
+    expect(packColumns([{ id: "a", weight: 1 }])).toEqual([[{ id: "a", weight: 1 }], []]);
+  });
+
+  it("lets later panels fill the shorter column", () => {
+    const [left, right] = packColumns([{ id: "missing", weight: 4.5 }, { id: "counts", weight: 2.5 }, { id: "sales", weight: 4.1 }, { id: "orders", weight: 2 }]);
+    expect(left.map((card) => card.id)).toEqual(["missing", "orders"]);
+    expect(right.map((card) => card.id)).toEqual(["counts", "sales"]);
   });
 });

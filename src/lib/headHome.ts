@@ -162,18 +162,20 @@ export interface OwnerMoney {
   dues: { pending: number; overdue: number; overdueBills: number; drafts: number; paidLast30: number; top: { name: string; pending: number }[]; includesSample: boolean } | null;
 }
 
+/** Estimated height of a decision card, in table rows: its header and footer plus the rows it shows (at most 3). */
+export const decisionWeight = (rows: number) => 1.5 + Math.min(3, rows);
+
 /**
- * Splits non-empty decision cards into two columns so they stack without
- * holes: each card (in priority order) goes to the column with fewer rows so
- * far. A card weighs its header plus the rows it shows (at most 3).
+ * Splits cards into two columns so they stack without holes: each card (in
+ * priority order) goes to the column that is shorter so far.
  */
-export function packColumns<T extends { rows: number }>(cards: T[]): [T[], T[]] {
+export function packColumns<T extends { weight: number }>(cards: T[]): [T[], T[]] {
   const columns: [T[], T[]] = [[], []];
   const height = [0, 0];
   for (const card of cards) {
     const side = height[1] < height[0] ? 1 : 0;
     columns[side].push(card);
-    height[side] += 1.5 + Math.min(3, card.rows);
+    height[side] += card.weight;
   }
   return columns;
 }

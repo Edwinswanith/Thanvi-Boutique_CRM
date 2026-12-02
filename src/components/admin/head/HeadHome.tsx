@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { HEAD_QUEUES, headSummary, isLate, oldestDecision, packColumns, plural, type HeadHomeData, type OwnerMoney } from "@/lib/headHome";
+import { useEffect, useState, type ReactNode } from "react";
+import { decisionWeight, HEAD_QUEUES, headSummary, isLate, oldestDecision, packColumns, plural, type HeadHomeData, type OwnerMoney } from "@/lib/headHome";
 import { formatINR } from "@/lib/money";
 import { api } from "@/lib/http";
 import { DecisionCard, HEAD_CARDS } from "./HeadDecisions";
@@ -44,6 +44,24 @@ function useLiveHome(initial: HeadHomeData, locationId?: string) {
 }
 
 const istTime = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
+
+/**
+ * Two columns with no holes on wide screens. On narrow screens the column
+ * wrappers dissolve (display: contents) and `order` keeps the priority order.
+ */
+function Packed({ items }: { items: { key: string; weight: number; node: ReactNode }[] }) {
+  if (items.length === 1) return <>{items[0].node}</>;
+  const order = new Map(items.map((item, index) => [item.key, index]));
+  return (
+    <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start">
+      {packColumns(items).map((column, index) => (
+        <div key={index} className="contents lg:flex lg:flex-col lg:gap-4">
+          {column.map((item) => <div key={item.key} style={{ order: order.get(item.key) }}>{item.node}</div>)}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 interface Props {
   initial: HeadHomeData;
@@ -137,17 +155,24 @@ export function HeadHome({ initial, roleName, money, receiveHref }: Props) {
   // Empty queues shrink to one "All clear" line; the rest pack into two columns without holes.
   const waiting = queues.filter((queue) => home[queue]!.total > 0);
   const clear = queues.filter((queue) => home[queue]!.total === 0);
-  const columns = packColumns(waiting.map((queue) => ({ queue, rows: home[queue]!.rows.length })));
-  const card = (queue: (typeof queues)[number]) => (
-    <DecisionCard key={queue} queue={queue} data={home[queue]!} startId={start?.decision.id ?? null} now={now} locationId={home.focus?.id} />
-  );
+  const cards = waiting.map((queue) => ({
+    key: queue, weight: decisionWeight(home[queue]!.rows.length),
+    node: <DecisionCard queue={queue} data={home[queue]!} startId={start?.decision.id ?? null} now={now} locationId={home.focus?.id} />,
+  }));
+  // Manager Head: sales and website orders fill whichever column the decisions leave short.
+  const panels = owner ? [] : [
+    ...(home.sales ? [{ key: "sales", weight: 2.6 + home.sales.byLocation.length * 0.3, node: <HeadSalesPanel sales={home.sales} focusName={home.focus?.name} /> }] : []),
+    ...(home.orders ? [{ key: "orders", weight: 2, node: <HeadOrdersPanel orders={home.orders} /> }] : []),
+  ];
   const allQuery = home.focus ? "location=" + encodeURIComponent(home.focus.id) : "";
-  const decisions = queues.length > 0 && (
-    <section aria-labelledby="hd-decide" className="mb-6">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="hd-decide" className="display text-xl">Waiting for your decision</h2>
-        <span className="text-sm text-ink-soft">Oldest first</span>
-      </div>
+  const decisions = (queues.length > 0 || panels.length > 0) && (
+    <section aria-labelledby={queues.length ? "hd-decide" : undefined} aria-label={queues.length ? undefined : "Sales"} className="mb-6">
+      {queues.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="hd-decide" className="display text-xl">Waiting for your decision</h2>
+          <span className="text-sm text-ink-soft">Oldest first</span>
+        </div>
+      )}
       {clear.length > 0 && (
         <ul className="mb-5 flex flex-wrap items-center gap-2 text-sm" aria-label="Nothing waiting">
           <li><span className="rounded bg-leaf-wash px-2 py-0.5 text-xs font-semibold text-leaf">All clear</span></li>
@@ -164,20 +189,14 @@ export function HeadHome({ initial, roleName, money, receiveHref }: Props) {
           })}
         </ul>
       )}
-      {waiting.length === 1 && card(waiting[0])}
-      {waiting.length > 1 && (
-        <div className="grid items-start gap-4 lg:grid-cols-2">
-          {columns.map((column, index) => (
-            <div key={index} className="grid gap-4">{column.map((item) => card(item.queue))}</div>
-          ))}
-        </div>
-      )}
+      {cards.length + panels.length > 0 && <Packed items={[...cards, ...panels]} />}
     </section>
   );
 
-  const lower = (home.sales || home.orders) && (
+  // Owner: the sales bars and website orders stay as one row of equal height.
+  const lower = owner && (home.sales || home.orders) && (
     <div className={`grid items-stretch gap-4 ${home.sales && home.orders ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : ""}`}>
-      {home.sales && <HeadSalesPanel sales={home.sales} focusName={home.focus?.name} barsOnly={owner} />}
+      {home.sales && <HeadSalesPanel sales={home.sales} focusName={home.focus?.name} barsOnly />}
       {home.orders && <HeadOrdersPanel orders={home.orders} />}
     </div>
   );
@@ -185,6 +204,6 @@ export function HeadHome({ initial, roleName, money, receiveHref }: Props) {
   return owner ? (
     <>{header}<OwnerMoneyPanels money={money!} sales={home.sales} />{tools}{decisions}{network}{lower}</>
   ) : (
-    <>{header}{network}{tools}{decisions}{lower}</>
+    <>{header}{network}{tools}{decisions}</>
   );
 }
