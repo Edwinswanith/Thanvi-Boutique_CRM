@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { AllClear, Packed } from "@/components/admin/Packed";
+import { Packed } from "@/components/admin/Packed";
 import { Empty, istTime, Pill, Row, WorkCard } from "@/components/admin/receiving/ReceivingCards";
 import { api } from "@/lib/http";
 import { formatINR } from "@/lib/money";
@@ -132,13 +132,8 @@ export function ShopHome({ initial, locationId, links, greeting, roleName }: Pro
         {links.counts && <Link href={links.counts} className="btn btn-ghost bg-card py-3">Count stock</Link>}
       </div>
 
-      <AllClear label="Nothing waiting" items={[
-        ...(home.incoming?.total === 0 ? [{ key: "receive", title: "Receive stock", href: links.incoming }] : []),
-        ...(home.requests?.total === 0 ? [{ key: "requests", title: "My stock requests", href: links.requests }] : []),
-        ...(home.counts?.total === 0 ? [{ key: "counts", title: "Stock counts to approve", href: links.counts ?? "/admin/inventory/counts" }] : []),
-      ]} />
       <Packed items={[
-        ...(home.incoming?.total ? [{ key: "receive", weight: 1.5 + Math.min(3, home.incoming.rows.length), node: (
+        ...(home.incoming ? [{ key: "receive", weight: 1.5 + Math.max(1, Math.min(3, home.incoming.rows.length)), node: (
           <WorkCard id="sm-receive" title="Receive stock" what="Stock sent to this shop. Open it and scan each piece in." count={home.incoming.total}
             icon={ICONS.receive} tint="bg-ink/5 text-ink" start={start === "receive"} footer={{ href: links.incoming, label: "Incoming transfers", primary: start === "receive" }}>
             {home.incoming.rows.length ? (
@@ -154,7 +149,7 @@ export function ShopHome({ initial, locationId, links, greeting, roleName }: Pro
             ) : <Empty>Nothing on the way.</Empty>}
           </WorkCard>
         ) }] : []),
-        ...(home.requests?.total ? [{ key: "requests", weight: 1.5 + 1.4 * home.requests.rows.length, node: (
+        ...(home.requests ? [{ key: "requests", weight: 1.5 + Math.max(1, 1.4 * home.requests.rows.length), node: (
           <WorkCard id="sm-requests" title="My stock requests" what="What this shop asked for and where each request stands." count={home.requests.total}
             icon={ICONS.shop} tint="bg-maroon-wash text-maroon" start={false} footer={{ href: links.requests, label: "All open transfers" }}>
             {home.requests.rows.length ? (
@@ -213,7 +208,7 @@ export function ShopHome({ initial, locationId, links, greeting, roleName }: Pro
             {counter.includesSample && <p className="px-4 pt-2 text-xs text-ink-soft">Includes sample sales.</p>}
           </WorkCard>
         ) }] : []),
-        ...(home.counts?.total ? [{ key: "counts", weight: 1.5 + Math.min(3, home.counts.rows.length), node: (
+        ...(home.counts ? [{ key: "counts", weight: 1.5 + Math.max(1, Math.min(3, home.counts.rows.length)), node: (
           <WorkCard id="sm-counts" title="Stock counts to approve" what="Counts at this shop that did not match the system." count={home.counts.total}
             icon={ICONS.count} tint="bg-ink/5 text-ink" start={start === "counts"} startLabel="Check first"
             footer={{ href: links.counts ?? "/admin/inventory/counts", label: "Stock counts" }}>
