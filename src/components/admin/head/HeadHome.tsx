@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
-import { decisionWeight, HEAD_QUEUES, headSummary, isLate, oldestDecision, packColumns, plural, type HeadHomeData, type OwnerMoney } from "@/lib/headHome";
+import { useEffect, useState } from "react";
+import { decisionWeight, HEAD_QUEUES, headSummary, isLate, oldestDecision, plural, type HeadHomeData, type OwnerMoney } from "@/lib/headHome";
 import { formatINR } from "@/lib/money";
 import { api } from "@/lib/http";
+import { AllClear, Packed } from "../Packed";
 import { DecisionCard, HEAD_CARDS } from "./HeadDecisions";
 import { HeadNetwork } from "./HeadNetwork";
 import { HeadOrdersPanel, HeadSalesPanel } from "./HeadSales";
@@ -44,24 +45,6 @@ function useLiveHome(initial: HeadHomeData, locationId?: string) {
 }
 
 const istTime = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
-
-/**
- * Two columns with no holes on wide screens. On narrow screens the column
- * wrappers dissolve (display: contents) and `order` keeps the priority order.
- */
-function Packed({ items }: { items: { key: string; weight: number; node: ReactNode }[] }) {
-  if (items.length === 1) return <>{items[0].node}</>;
-  const order = new Map(items.map((item, index) => [item.key, index]));
-  return (
-    <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start">
-      {packColumns(items).map((column, index) => (
-        <div key={index} className="contents lg:flex lg:flex-col lg:gap-4">
-          {column.map((item) => <div key={item.key} style={{ order: order.get(item.key) }}>{item.node}</div>)}
-        </div>
-      ))}
-    </div>
-  );
-}
 
 interface Props {
   initial: HeadHomeData;
@@ -173,22 +156,10 @@ export function HeadHome({ initial, roleName, money, receiveHref }: Props) {
           <span className="text-sm text-ink-soft">Oldest first</span>
         </div>
       )}
-      {clear.length > 0 && (
-        <ul className="mb-5 flex flex-wrap items-center gap-2 text-sm" aria-label="Nothing waiting">
-          <li><span className="rounded bg-leaf-wash px-2 py-0.5 text-xs font-semibold text-leaf">All clear</span></li>
-          {clear.map((queue) => {
-            const href = HEAD_CARDS[queue].all;
-            return (
-              <li key={queue}>
-                <Link href={allQuery ? href + (href.includes("?") ? "&" : "?") + allQuery : href} data-testid={"hd-clear-" + queue}
-                  className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1 hover:border-ink">
-                  {HEAD_CARDS[queue].title} <b className="code">0</b>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <AllClear items={clear.map((queue) => {
+        const href = HEAD_CARDS[queue].all;
+        return { key: queue, title: HEAD_CARDS[queue].title, href: allQuery ? href + (href.includes("?") ? "&" : "?") + allQuery : href };
+      })} />
       {cards.length + panels.length > 0 && <Packed items={[...cards, ...panels]} />}
     </section>
   );

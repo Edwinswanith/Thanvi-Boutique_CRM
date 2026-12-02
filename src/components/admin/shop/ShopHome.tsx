@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { AllClear, Packed } from "@/components/admin/Packed";
 import { Empty, istTime, Pill, Row, WorkCard } from "@/components/admin/receiving/ReceivingCards";
 import { api } from "@/lib/http";
 import { formatINR } from "@/lib/money";
@@ -131,8 +132,13 @@ export function ShopHome({ initial, locationId, links, greeting, roleName }: Pro
         {links.counts && <Link href={links.counts} className="btn btn-ghost bg-card py-3">Count stock</Link>}
       </div>
 
-      <div className="grid items-start gap-4 lg:grid-cols-2">
-        {home.incoming && (
+      <AllClear label="Nothing waiting" items={[
+        ...(home.incoming?.total === 0 ? [{ key: "receive", title: "Receive stock", href: links.incoming }] : []),
+        ...(home.requests?.total === 0 ? [{ key: "requests", title: "My stock requests", href: links.requests }] : []),
+        ...(home.counts?.total === 0 ? [{ key: "counts", title: "Stock counts to approve", href: links.counts ?? "/admin/inventory/counts" }] : []),
+      ]} />
+      <Packed items={[
+        ...(home.incoming?.total ? [{ key: "receive", weight: 1.5 + Math.min(3, home.incoming.rows.length), node: (
           <WorkCard id="sm-receive" title="Receive stock" what="Stock sent to this shop. Open it and scan each piece in." count={home.incoming.total}
             icon={ICONS.receive} tint="bg-ink/5 text-ink" start={start === "receive"} footer={{ href: links.incoming, label: "Incoming transfers", primary: start === "receive" }}>
             {home.incoming.rows.length ? (
@@ -147,9 +153,8 @@ export function ShopHome({ initial, locationId, links, greeting, roleName }: Pro
               </ul>
             ) : <Empty>Nothing on the way.</Empty>}
           </WorkCard>
-        )}
-
-        {home.requests && (
+        ) }] : []),
+        ...(home.requests?.total ? [{ key: "requests", weight: 1.5 + 1.4 * home.requests.rows.length, node: (
           <WorkCard id="sm-requests" title="My stock requests" what="What this shop asked for and where each request stands." count={home.requests.total}
             icon={ICONS.shop} tint="bg-maroon-wash text-maroon" start={false} footer={{ href: links.requests, label: "All open transfers" }}>
             {home.requests.rows.length ? (
@@ -169,9 +174,8 @@ export function ShopHome({ initial, locationId, links, greeting, roleName }: Pro
               </ul>
             ) : <p className="border-t border-line px-4 py-4 text-sm text-ink-soft">No requests in progress.{links.request ? " Use Request stock to ask the godown for more." : ""}</p>}
           </WorkCard>
-        )}
-
-        {counter && (
+        ) }] : []),
+        ...(counter ? [{ key: "counter", weight: 3 + 0.45 * Math.max(1, counter.staff.length) + 0.9 * counter.waiting.rows.length, node: (
           <WorkCard id="sm-counter" title="Today at the counter" what="This shop's sales today. Sales only, no cost or margin." count={counter.bills}
             icon={ICONS.bill} tint="bg-gold-wash text-gold" start={false} footer={{ href: links.invoices ?? "/admin/billing/invoices", label: "Shop invoices" }}>
             <dl className="grid grid-cols-2 gap-2.5 px-4 pb-3">
@@ -208,9 +212,8 @@ export function ShopHome({ initial, locationId, links, greeting, roleName }: Pro
             )}
             {counter.includesSample && <p className="px-4 pt-2 text-xs text-ink-soft">Includes sample sales.</p>}
           </WorkCard>
-        )}
-
-        {home.counts && (
+        ) }] : []),
+        ...(home.counts?.total ? [{ key: "counts", weight: 1.5 + Math.min(3, home.counts.rows.length), node: (
           <WorkCard id="sm-counts" title="Stock counts to approve" what="Counts at this shop that did not match the system." count={home.counts.total}
             icon={ICONS.count} tint="bg-ink/5 text-ink" start={start === "counts"} startLabel="Check first"
             footer={{ href: links.counts ?? "/admin/inventory/counts", label: "Stock counts" }}>
@@ -224,8 +227,8 @@ export function ShopHome({ initial, locationId, links, greeting, roleName }: Pro
               </ul>
             ) : <Empty>No counts waiting.</Empty>}
           </WorkCard>
-        )}
-      </div>
+        ) }] : []),
+      ]} />
     </>
   );
 }

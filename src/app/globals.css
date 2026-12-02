@@ -252,7 +252,7 @@ html.js [data-reveal].is-visible { opacity: 1; transform: none; }
 .gd-scene-receiving .gd-home .gd-art { max-width: 232px; }
 .gd-scene-receiving .gd-home > .gd-pointer { bottom: auto; top: 34%; left: 60%; }
 .gd-bubble-late { border-color: #f0b4ab; color: var(--madder); }
-.gd-scene-shop { grid-template-columns: minmax(0,1fr) minmax(0,1.5fr) minmax(0,2.2fr); }
+.gd-scene-shop { grid-template-columns: minmax(0,1fr) minmax(0,1.5fr) minmax(0,2.2fr); padding-top: 1.5rem; }
 .gd-scene-shop .gd-home .gd-art { max-width: 320px; }
 .gd-scene-shop .gd-source .gd-art { max-width: 170px; }
 .gd-scene-shop .gd-home > .gd-pointer { bottom: auto; top: 46%; left: 58%; }
