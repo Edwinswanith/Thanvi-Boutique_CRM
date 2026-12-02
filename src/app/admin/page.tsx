@@ -80,7 +80,12 @@ async function SetupDesk({ actor }: { actor: Actor }) {
   return <SetupHome data={await getSetupHome(actor)} tabs={tabs} />;
 }
 
-export default async function AdminHome({ searchParams }: { searchParams: Promise<{ location?: string }> }) {
+/** Home pages may use a wider column than forms and tables (see the admin layout). */
+export default async function AdminHome(props: { searchParams: Promise<{ location?: string }> }) {
+  return <><span className="home-wide" hidden />{await HomeContent(props)}</>;
+}
+
+async function HomeContent({ searchParams }: { searchParams: Promise<{ location?: string }> }) {
   const { actor } = await pageActor();
   if (actor.role.isSystem) return <SetupDesk actor={actor} />;
   if (actor.role.slug === "vendor") return <VendorHome actor={actor} />;

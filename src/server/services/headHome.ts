@@ -58,21 +58,25 @@ async function sales(actor: Actor, map: Places, locationId: string | undefined, 
   const [yesterday, weekStart, previousStart] = [at(addDays(today, -1)), at(addDays(today, -6)), at(addDays(today, -13))];
   const sinceToday = startOfIstDay(now);
   const sum = (from: Date, to?: Date) => ({ $sum: { $cond: [{ $and: [{ $gte: ["$createdAt", from] }, ...(to ? [{ $lt: ["$createdAt", to] }] : [])] }, "$totals.grandTotal", 0] } });
-  const [rows, demo] = await Promise.all([
+  const [rows, demo, sellers] = await Promise.all([
     Invoice.aggregate<{ _id: Types.ObjectId; today: number; yesterday: number; week: number; previousWeek: number }>([
       { $match: { ...locationFilter(actor), status: { $in: SOLD }, createdAt: { $gte: previousStart } } },
       { $group: { _id: "$locationId", today: sum(sinceToday), yesterday: sum(yesterday, sinceToday), week: sum(weekStart), previousWeek: sum(previousStart, weekStart) } },
     ]),
     Invoice.exists({ ...locationFilter(actor), number: { $regex: "^" + DEMO_INVOICE_PREFIX } }),
+    // Every active shop and online counter in scope gets a bar, so a ₹0 week shows as an empty bar.
+    Location.find({ ...locationFilter(actor, "_id"), active: true, type: { $in: ["store", "online"] } }).select("_id").lean(),
   ]);
+  const week = new Map(rows.map((row) => [String(row._id), row.week]));
+  const listed = [...new Set([...sellers.map((doc) => String(doc._id)), ...rows.filter((row) => row.week > 0).map((row) => String(row._id))])];
   const focused = locationId ? rows.filter((row) => String(row._id) === locationId) : rows;
   const total = (key: "today" | "yesterday" | "week" | "previousWeek") => focused.reduce((n, row) => n + row[key], 0);
   const result: HeadSales = {
     today: total("today"), yesterday: total("yesterday"), week: total("week"), previousWeek: total("previousWeek"),
-    byLocation: rows.filter((row) => row.week > 0).map((row) => {
-      const location = placeOf(map, row._id);
-      return { id: location.id, name: location.name, type: location.type, amount: row.week };
-    }).sort((a, b) => b.amount - a.amount),
+    byLocation: listed.map((id) => {
+      const location = placeOf(map, id);
+      return { id: location.id, name: location.name, type: location.type, amount: week.get(id) ?? 0 };
+    }).sort((a, b) => b.amount - a.amount || TYPE_ORDER[a.type ?? "online"] - TYPE_ORDER[b.type ?? "online"] || a.name.localeCompare(b.name)),
     includesSample: Boolean(demo),
   };
   return { sales: result, byLocationToday: new Map(rows.map((row) => [String(row._id), row.today])) };

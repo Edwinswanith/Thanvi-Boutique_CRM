@@ -77,6 +77,9 @@ describe("Manager Head Home", () => {
     expect(gd2).toMatchObject({ available: 3, salesToday: null });
     expect(home.locations.find((location) => location.code === "SH1")).toMatchObject({ arriving: 2, salesToday: 0 });
     expect(home.sales).toMatchObject({ today: 0, week: 0 });
+    // Every shop gets a sales bar, even with no sales this week.
+    expect(home.sales?.byLocation.map((row) => row.name)).toEqual(expect.arrayContaining(["Shop 1", "Shop 2"]));
+    expect(home.sales?.byLocation.every((row) => row.type !== "godown")).toBe(true);
 
     // Receiving one of two pieces with a shortage report puts the transfer in Missing pieces.
     await receiveTransfer(shop1, late.id, { codes: [product.codes[0]], final: true, missingCodes: [product.codes[1]], reason: "fewer_arrived" });

@@ -24,7 +24,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <div className="min-h-screen">
       <Sidebar items={items} userName={actor.name} roleName={actor.role.name} />
       <main className="px-5 pt-16 pb-16 lg:ml-64 lg:px-12 lg:pt-8">
-        <div className="mx-auto max-w-6xl">
+        <div className="mx-auto max-w-6xl has-[.home-wide]:max-w-[88rem]">
           <WorkspaceNav workspaces={workspaces} />
           {children}
         </div>

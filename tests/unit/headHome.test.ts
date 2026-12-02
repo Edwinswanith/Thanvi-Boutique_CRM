@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  headSummary, isLate, oldestDecision, pctChange, problemsAt, waitingLabel,
+  headSummary, isLate, oldestDecision, packColumns, pctChange, problemsAt, waitingLabel,
   type HeadDecision, type HeadHomeData, type HeadPlace, type HeadTransferAlert,
 } from "@/lib/headHome";
 
@@ -69,5 +69,14 @@ describe("Manager Head Home rules", () => {
   it("compares sales only when there is something to compare with", () => {
     expect(pctChange(44_550, 51_200)).toBe(-13);
     expect(pctChange(100, 0)).toBeNull();
+  });
+});
+
+describe("packColumns", () => {
+  it("puts each card in the shorter column, keeping priority order", () => {
+    const [left, right] = packColumns([{ id: "missing", rows: 3 }, { id: "bills", rows: 2 }, { id: "counts", rows: 1 }]);
+    expect(left.map((card) => card.id)).toEqual(["missing"]);
+    expect(right.map((card) => card.id)).toEqual(["bills", "counts"]);
+    expect(packColumns([{ id: "a", rows: 1 }])).toEqual([[{ id: "a", rows: 1 }], []]);
   });
 });

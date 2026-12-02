@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { HEAD_QUEUES, headSummary, isLate, oldestDecision, plural, type HeadHomeData, type OwnerMoney } from "@/lib/headHome";
+import { HEAD_QUEUES, headSummary, isLate, oldestDecision, packColumns, plural, type HeadHomeData, type OwnerMoney } from "@/lib/headHome";
 import { formatINR } from "@/lib/money";
 import { api } from "@/lib/http";
-import { DecisionCard } from "./HeadDecisions";
+import { DecisionCard, HEAD_CARDS } from "./HeadDecisions";
 import { HeadNetwork } from "./HeadNetwork";
 import { HeadOrdersPanel, HeadSalesPanel } from "./HeadSales";
 import { OwnerMoneyPanels } from "./OwnerMoney";
@@ -134,22 +134,49 @@ export function HeadHome({ initial, roleName, money, receiveHref }: Props) {
     </div>
   );
 
+  // Empty queues shrink to one "All clear" line; the rest pack into two columns without holes.
+  const waiting = queues.filter((queue) => home[queue]!.total > 0);
+  const clear = queues.filter((queue) => home[queue]!.total === 0);
+  const columns = packColumns(waiting.map((queue) => ({ queue, rows: home[queue]!.rows.length })));
+  const card = (queue: (typeof queues)[number]) => (
+    <DecisionCard key={queue} queue={queue} data={home[queue]!} startId={start?.decision.id ?? null} now={now} locationId={home.focus?.id} />
+  );
+  const allQuery = home.focus ? "location=" + encodeURIComponent(home.focus.id) : "";
   const decisions = queues.length > 0 && (
     <section aria-labelledby="hd-decide" className="mb-6">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="hd-decide" className="display text-xl">Waiting for your decision</h2>
         <span className="text-sm text-ink-soft">Oldest first</span>
       </div>
-      <div className={`grid items-start gap-4 ${queues.length === 3 ? "xl:grid-cols-3" : queues.length > 1 ? "lg:grid-cols-2" : ""}`}>
-        {queues.map((queue) => (
-          <DecisionCard key={queue} queue={queue} data={home[queue]!} startId={start?.decision.id ?? null} now={now} locationId={home.focus?.id} />
-        ))}
-      </div>
+      {clear.length > 0 && (
+        <ul className="mb-5 flex flex-wrap items-center gap-2 text-sm" aria-label="Nothing waiting">
+          <li><span className="rounded bg-leaf-wash px-2 py-0.5 text-xs font-semibold text-leaf">All clear</span></li>
+          {clear.map((queue) => {
+            const href = HEAD_CARDS[queue].all;
+            return (
+              <li key={queue}>
+                <Link href={allQuery ? href + (href.includes("?") ? "&" : "?") + allQuery : href} data-testid={"hd-clear-" + queue}
+                  className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1 hover:border-ink">
+                  {HEAD_CARDS[queue].title} <b className="code">0</b>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {waiting.length === 1 && card(waiting[0])}
+      {waiting.length > 1 && (
+        <div className="grid items-start gap-4 lg:grid-cols-2">
+          {columns.map((column, index) => (
+            <div key={index} className="grid gap-4">{column.map((item) => card(item.queue))}</div>
+          ))}
+        </div>
+      )}
     </section>
   );
 
   const lower = (home.sales || home.orders) && (
-    <div className={`grid items-start gap-4 ${home.sales && home.orders ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : ""}`}>
+    <div className={`grid items-stretch gap-4 ${home.sales && home.orders ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : ""}`}>
       {home.sales && <HeadSalesPanel sales={home.sales} focusName={home.focus?.name} barsOnly={owner} />}
       {home.orders && <HeadOrdersPanel orders={home.orders} />}
     </div>
