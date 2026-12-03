@@ -45,7 +45,10 @@ export function NewTransfer({ mine, all, initialMode, locationId, allowRequest, 
   const fromOptions = mode === "request" ? all.filter((location) => location.type === "godown") : mine;
   const source = fromOptions.find((location) => location.id === from) ?? fromOptions[0];
   const sourceId = source?.id ?? "";
-  const destinations = mode === "request" ? mine.filter((location) => location.type === "store") : all;
+  // Website orders use Godown 2 stock directly.
+  const destinations = mode === "request"
+    ? mine.filter((location) => location.type === "store")
+    : all.filter((location) => location.code !== "WEB");
   const toOptions = destinations.filter((location) => location.id !== sourceId);
   const destination = toOptions.find((location) => location.id === to) ?? (mode === "request" && toOptions.length === 1 ? toOptions[0] : undefined);
   const destinationId = destination?.id ?? "";

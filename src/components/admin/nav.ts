@@ -1,4 +1,5 @@
 import { hasPermission, isOwnerAdmin } from "@/lib/rbac/permissions";
+import { canFulfilOnlineOrders, ONLINE_ORDERS_HREF, ONLINE_STOCK_CODE } from "@/lib/onlineOrders";
 import type { Actor } from "@/server/actor";
 import type { LocationOption } from "@/server/services/myLocations";
 
@@ -48,6 +49,8 @@ export function adminWorkspaces(actor: Actor, locations: readonly LocationOption
   if (can("sales.create") && (atShop || atWeb)) sales.push({ href: "/admin/billing", label: "Billing" });
   if (can("sales.view")) sales.push({ href: "/admin/billing/invoices", label: actor.role.slug === "salesperson" ? "My invoices" : "Invoices" });
   if (can("orders.view") && atWeb) sales.push({ href: "/admin/orders", label: "Orders" });
+  const fulfilment = !(can("orders.view") && atWeb) && canFulfilOnlineOrders(actor) &&
+    locations.some((location) => location.type === "godown" && location.code === ONLINE_STOCK_CODE);
   const catalog = can("catalog.view") ? { href: "/admin/catalog", label: "Catalog" } : null;
   if (catalog && sales.length) sales.push(catalog);
 
@@ -66,6 +69,7 @@ export function adminWorkspaces(actor: Actor, locations: readonly LocationOption
     { label: "Home", tabs: [{ href: "/admin", label: "Home" }] },
     { label: "Inventory", tabs: inventory },
     { label: "Sales", tabs: sales },
+    { label: "Online orders", tabs: fulfilment ? [{ href: ONLINE_ORDERS_HREF, label: "Online orders" }] : [] },
     { label: "Catalog", tabs: catalog && !sales.includes(catalog) ? [catalog] : [] },
     { label: "Reports", tabs: can("reports.view") ? [{ href: "/admin/reports", label: "Reports" }] : [] },
     { label: "Settings", tabs: settings },

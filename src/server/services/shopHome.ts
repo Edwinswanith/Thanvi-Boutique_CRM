@@ -10,11 +10,10 @@ import { DEMO_INVOICE_PREFIX } from "./analytics";
 import { countDecisions } from "./headDecisions";
 import { invoiceScope } from "./invoiceLifecycle";
 import { myLocations } from "./myLocations";
-import { awaitingReceipt } from "./transferQueues";
+import { awaitingReceiptSummary } from "./transferQueues";
 import { transferScope, transferViews, type TransferView } from "./transfers";
 
 const ROWS = 3;
-const LIMIT = 50;
 const SOLD = ["closed", "paid"];
 
 const place = (location: TransferView["from"]): ShopPlace => ({ id: location.id, code: location.code, name: location.name, type: location.type });
@@ -41,16 +40,16 @@ export async function shopLocation(actor: Actor, locationId?: string): Promise<S
 
 async function transfersTo(actor: Actor, shop: Types.ObjectId) {
   const scope = transferScope(actor);
-  const [incomingDocs, requestDocs, requestTotal] = await Promise.all([
+  const [incoming, requestDocs, requestTotal] = await Promise.all([
     can(actor, "transfers.receive")
-      ? Transfer.find({ $and: [scope, awaitingReceipt, { toLocationId: shop }] }).sort({ dispatchedAt: 1, _id: 1 }).limit(LIMIT).lean()
+      ? awaitingReceiptSummary({ $and: [scope, { toLocationId: shop }] }, ROWS, "newest")
       : null,
     Transfer.find({ $and: [scope, { toLocationId: shop, direct: { $ne: true }, status: { $in: ["requested", "approved", "in_transit"] } }] })
       .sort({ createdAt: -1, _id: -1 }).limit(ROWS).lean(),
     Transfer.countDocuments({ $and: [scope, { toLocationId: shop, direct: { $ne: true }, status: { $in: ["requested", "approved", "in_transit"] } }] }),
   ]);
-  const [incoming, requests] = await Promise.all([incomingDocs ? transferViews(incomingDocs) : null, transferViews(requestDocs)]);
-  return { incoming: incoming?.map(toRow) ?? null, requests: requests.map(toRow), requestTotal };
+  const requests = await transferViews(requestDocs);
+  return { incoming: incoming ? { ...incoming, rows: incoming.rows.map(toRow) } : null, requests: requests.map(toRow), requestTotal };
 }
 
 /** The godown stock last came from, for the picture when nothing is moving. */
@@ -121,13 +120,13 @@ export async function getShopHome(actor: Actor, locationId?: string, now = new D
     countDecisions(actor, location.id),
   ]);
   const incoming = transfers?.incoming ?? null;
-  const source = incoming?.[0]?.from ?? transfers?.requests[0]?.from ?? (canTransfers ? await lastSource(shop) : null);
+  const source = incoming?.rows[0]?.from ?? transfers?.requests[0]?.from ?? (canTransfers ? await lastSource(shop) : null);
   return {
     ...empty,
     source,
     available,
-    arriving: (incoming ?? []).reduce((total, row) => total + Math.max(0, row.pieces - row.received), 0),
-    incoming: incoming ? { total: incoming.length, rows: incoming.slice(0, ROWS) } : null,
+    arriving: incoming?.pieces ?? 0,
+    incoming: incoming ? { total: incoming.total, rows: incoming.rows } : null,
     requests: transfers ? { total: transfers.requestTotal, rows: transfers.requests } : null,
     counter: sales,
     counts: counts ? {

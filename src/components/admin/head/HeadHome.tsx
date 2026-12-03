@@ -151,10 +151,7 @@ export function HeadHome({ initial, roleName, money, receiveHref }: Props) {
   const decisions = (queues.length > 0 || panels.length > 0) && (
     <section aria-labelledby={queues.length ? "hd-decide" : undefined} aria-label={queues.length ? undefined : "Sales"} className="mb-6">
       {queues.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="hd-decide" className="display text-xl">Waiting for your decision</h2>
-          <span className="text-sm text-ink-soft">Oldest first</span>
-        </div>
+        <h2 id="hd-decide" className="display mb-3 text-xl">Waiting for your decision</h2>
       )}
       <AllClear items={clear.map((queue) => {
         const href = HEAD_CARDS[queue].all;

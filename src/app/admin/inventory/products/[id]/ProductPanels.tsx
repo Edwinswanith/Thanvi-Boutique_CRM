@@ -6,6 +6,7 @@ import { STATUS_LABEL } from "@/lib/pieceLabels";
 import type { ItemStatus } from "@/models/Item";
 import type { ProductMovement, ProductReceipt } from "@/server/services/productHistory";
 import type { ProductInventory, StatusCounts } from "@/server/services/productInventory";
+import { ProductPhoto } from "./ProductPhoto";
 import { ReprintButton } from "./ReprintDialog";
 
 export const when = (at: string) => new Intl.DateTimeFormat("en-IN", {
@@ -31,12 +32,7 @@ export function ProductHeader({ inventory, backHref }: { inventory: ProductInven
     <header className="rise mb-6 space-y-5">
       <Link href={backHref} className="inline-flex min-h-9 items-center gap-1 text-sm text-ink-soft hover:text-ink">‹ Back to products</Link>
       <div className="flex flex-wrap gap-5">
-        <div className="h-36 w-28 shrink-0 overflow-hidden rounded-md bg-gold-wash">
-          {product.photoIds[0] ? (
-            // eslint-disable-next-line @next/next/no-img-element -- authenticated GridFS photo
-            <img src={`/api/uploads/${product.photoIds[0]}`} alt={product.name} className="h-full w-full object-cover" />
-          ) : <div className="flex h-full items-center justify-center text-xs text-gold">No photo</div>}
-        </div>
+        <ProductPhoto key={product.id} productId={product.id} name={product.name} photoId={product.photoIds[0]} canAdd={inventory.canAddPhoto} />
         <div className="min-w-0 flex-1">
           <p className="code text-[11px] uppercase tracking-[0.28em] text-gold">Inventory · Product</p>
           <h1 className="display mt-1 text-3xl font-light break-words sm:text-4xl">{product.name}</h1>

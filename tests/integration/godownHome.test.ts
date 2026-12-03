@@ -58,7 +58,7 @@ describe("godown distribution Home", () => {
 
     const home = await getGodownHome(staff);
     expect(home.location).toMatchObject({ id: id("GD2"), name: "Godown 2" });
-    expect(home.available).toBe(7);
+    expect(home.available).toBe(8); // 10 original + 1 received - 3 reserved
     expect(home.incoming).toBe(3);
 
     expect(home.arriving?.total).toBe(1);

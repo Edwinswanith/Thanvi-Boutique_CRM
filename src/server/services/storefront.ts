@@ -4,10 +4,9 @@ import { connectDb } from "@/lib/db";
 import { MAX_CART_LINES } from "@/lib/storefront/cart";
 import { collectionLabel, isCollectionKey, type CollectionKey } from "@/lib/storefront/collections";
 import { effectiveSeo } from "@/lib/storefront/listing";
-import { Item } from "@/models/Item";
-import { Location } from "@/models/Location";
 import { Product } from "@/models/Product";
 import { WebListing } from "@/models/WebListing";
+import { onlineAvailableCounts, onlineStockLocation } from "./onlineStock";
 
 /**
  * Public, read-only storefront queries. Only `published` listings are ever
@@ -57,15 +56,11 @@ export const mediaUrl = (photoId: string) => `/api/media/${photoId}`;
 async function withPrices(listings: ListingLean[]): Promise<StoreProductDetail[]> {
   if (!listings.length) return [];
   const ids = listings.map((listing) => listing.productId);
-  const [products, web] = await Promise.all([
+  const [products, location] = await Promise.all([
     Product.find({ _id: { $in: ids } }).select("mrp").lean<{ _id: Types.ObjectId; mrp: number }[]>(),
-    Location.findOne({ code: "WEB", type: "online", active: true }).select("_id").lean(),
+    onlineStockLocation(),
   ]);
-  const stock = web ? await Item.aggregate<{ _id: Types.ObjectId; quantity: number }>([
-    { $match: { locationId: web._id, status: "available", productId: { $in: ids } } },
-    { $group: { _id: "$productId", quantity: { $sum: 1 } } },
-  ]) : [];
-  const availability = new Map(stock.map((row) => [String(row._id), row.quantity]));
+  const availability = location ? await onlineAvailableCounts(location._id, ids) : new Map<string, number>();
   const price = new Map(products.map((p) => [String(p._id), p.mrp]));
   return listings
     .filter((l) => price.has(String(l.productId)))

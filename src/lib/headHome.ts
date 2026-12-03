@@ -102,11 +102,15 @@ export function isLate(iso: string, now = Date.now()): boolean {
   return daysSince(iso, now) >= LATE_AFTER_DAYS;
 }
 
-/** "3 h waiting", "1 day waiting", "4 days waiting". */
+/** Compact elapsed time since the decision entered the queue. */
 export function waitingLabel(iso: string, now = Date.now()): string {
-  const days = daysSince(iso, now);
-  if (days < 1) return `${Math.max(1, Math.floor(days * 24))} h waiting`;
-  return `${plural(Math.floor(days), "day")} waiting`;
+  const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min waiting`;
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return `${plural(Math.floor(hours / 24), "day")} waiting`;
+  const remaining = minutes % 60;
+  return `${hours} h${remaining ? ` ${remaining} min` : ""} waiting`;
 }
 
 /** The decision that has waited longest, across every queue. */

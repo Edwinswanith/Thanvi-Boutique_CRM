@@ -9,7 +9,7 @@ import type { Actor } from "@/server/actor";
 import { createBin, createBinGrid, listBins } from "@/server/services/bins";
 import { itemHistory, lookupItem, moveItemToBin } from "@/server/services/items";
 import { receiveStock } from "@/server/services/receiving";
-import { listProducts, stockSummary } from "@/server/services/stock";
+import { listProductPage, listProducts, stockSummary } from "@/server/services/stock";
 import { approveStockCount, getStockCount, saveStockCount, startStockCount, validateStockCountScan } from "@/server/services/stockCounts";
 import { getPublishedBySlug } from "@/server/services/storefront";
 import {
@@ -78,8 +78,8 @@ describe("receiving", () => {
     expect(await Product.countDocuments()).toBe(1);
     expect(await WebListing.countDocuments({ productId: receipt.productId, status: "published" })).toBe(1);
     await expect(receiveStock(owner, { ...input, existingSku: "UNKNOWN" })).rejects.toMatchObject({ status: 404 });
-    const web = await locId("WEB");
-    const transfer = await createTransfer(owner, { fromLocationId: gd1, toLocationId: web, direct: true });
+    const gd2 = await locId("GD2");
+    const transfer = await createTransfer(owner, { fromLocationId: gd1, toLocationId: gd2, direct: true });
     await dispatchTransfer(owner, transfer.id, { codes: ["TB1000-004"] });
     expect(await getPublishedBySlug("restock-silk")).toMatchObject({ availableQuantity: 0 });
     await receiveTransfer(owner, transfer.id, { codes: ["TB1000-004"] });
@@ -245,6 +245,22 @@ describe("stock request → dispatch → receive", () => {
     expect((await listTransfers(manager)).length).toBe(2);
     await expect(createTransfer(manager, { fromLocationId: gd1, toLocationId: sh1 })).rejects.toThrow("at least one product");
     await expect(createTransfer(manager, { fromLocationId: sh1, toLocationId: sh1, lines: [{ qty: 1 }] })).rejects.toThrow("differ");
+  });
+});
+
+describe("available products at a godown", () => {
+  it("matches the godown's available count and scopes the list to that location", async () => {
+    const { owner, godown, gd1, sh1, receipt, vendor } = await scenario();
+    const heldProduct = await receiveStock(owner, {
+      vendorId: vendor.id, locationId: gd1, name: "Held silk", category: "Silk saree", hsn: "5007", mrp: 5000, quantity: 1,
+    });
+    await Item.updateMany({ code: { $in: [receipt.codes[1], heldProduct.codes[0]] } }, { $set: { status: "reserved" } });
+    await Item.updateOne({ code: receipt.codes[2] }, { $set: { locationId: sh1, binId: null } });
+
+    const stock = await listProductPage(owner, "", 1, { availableAt: gd1 });
+    expect(stock).toMatchObject({ total: 1, rows: [{ id: receipt.productId, sku: receipt.sku, available: 1 }] });
+    expect((await stockSummary(owner, gd1))[0].counts.available).toBe(stock.rows[0].available);
+    await expect(listProductPage(godown, "", 1, { availableAt: sh1 })).rejects.toMatchObject({ status: 403 });
   });
 });
 

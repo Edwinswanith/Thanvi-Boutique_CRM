@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { isLate, plural, waitingLabel, type HeadDecision, type HeadQueue, type HeadQueueKey } from "@/lib/headHome";
+import { formatStepTime } from "@/lib/transferTimeline";
 import { PlaceIcon } from "./PlaceIcon";
 
 const ROWS = 3;
@@ -56,7 +57,11 @@ function Row({ decision, start, now }: { decision: HeadDecision; start: boolean;
           <span className="code">{decision.ref}</span>
           {decision.kind === "receive"
             ? <Pill tone="transit">In transit</Pill>
-            : <Pill tone={isLate(decision.since, now) ? "wait" : "plain"}>{waitingLabel(decision.since, now)}</Pill>}
+            : (
+              <time dateTime={decision.since} title={`Since ${formatStepTime(decision.since)} IST`}>
+                <Pill tone={isLate(decision.since, now) ? "wait" : "plain"}>{waitingLabel(decision.since, now)}</Pill>
+              </time>
+            )}
           {supplyPill(decision)}
           {decision.detail && <span className="break-words">{decision.detail}</span>}
         </span>
@@ -72,7 +77,7 @@ function Row({ decision, start, now }: { decision: HeadDecision; start: boolean;
 
 export const HEAD_CARDS: Record<HeadQueueKey, { title: string; sub: string; empty: string; all: string; tint: string; icon: ReactNode }> = {
   requests: {
-    title: "Approve shop requests", sub: "A shop asked for stock", empty: "No requests waiting.", all: "/admin/transfers?queue=tasks",
+    title: "Approve shop requests", sub: "Newest requests first", empty: "No requests waiting.", all: "/admin/transfers?queue=tasks",
     tint: "bg-maroon-wash text-maroon", icon: <path d="M4 9h16l-1.5-4h-13zM5 9v11h14V9M10 20v-5h4v5" />,
   },
   missing: {
@@ -96,7 +101,8 @@ export const HEAD_CARDS: Record<HeadQueueKey, { title: string; sub: string; empt
 export function DecisionCard({ queue, data, startId, now, locationId }: { queue: HeadQueueKey; data: HeadQueue; startId: string | null; now: number; locationId?: string }) {
   const card = HEAD_CARDS[queue];
   const id = "hd-card-" + queue;
-  const starts = data.rows.some((row) => row.id === startId);
+  const rows = data.rows.slice(0, ROWS);
+  const starts = rows.some((row) => row.id === startId);
   const all = locationId ? card.all + (card.all.includes("?") ? "&" : "?") + "location=" + encodeURIComponent(locationId) : card.all;
   return (
     <section aria-labelledby={id} className={`relative flex flex-col rounded-xl border bg-card ${starts ? "border-gold-bright shadow-[0_0_0_3px_var(--gold-wash)]" : "border-line"}`}>
@@ -111,8 +117,8 @@ export function DecisionCard({ queue, data, startId, now, locationId }: { queue:
         </div>
         <span className="code ml-auto text-3xl font-semibold" aria-label={plural(data.total, "item")}>{data.total}</span>
       </div>
-      {data.rows.length
-        ? <ul className="divide-y divide-line border-t border-line">{data.rows.slice(0, ROWS).map((row) => <Row key={row.id} decision={row} start={row.id === startId} now={now} />)}</ul>
+      {rows.length
+        ? <ul className="divide-y divide-line border-t border-line">{rows.map((row) => <Row key={row.id} decision={row} start={row.id === startId} now={now} />)}</ul>
         : <p className="border-t border-line px-4 py-4 text-sm text-ink-soft"><Pill tone="ok">All clear</Pill> {card.empty}</p>}
       <Link href={all} className="mt-auto block rounded-b-xl border-t border-line bg-paper px-4 py-2.5 text-sm font-semibold underline underline-offset-4">
         {data.total > ROWS ? `See all ${data.total}` : "See all"}

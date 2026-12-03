@@ -81,16 +81,18 @@ async function SetupDesk({ actor }: { actor: Actor }) {
 }
 
 /** Home pages may use a wider column than forms and tables (see the admin layout). */
-export default async function AdminHome(props: { searchParams: Promise<{ location?: string }> }) {
+type HomeSearch = { location?: string; incomingPage?: string };
+
+export default async function AdminHome(props: { searchParams: Promise<HomeSearch> }) {
   return <><span className="home-wide" hidden />{await HomeContent(props)}</>;
 }
 
-async function HomeContent({ searchParams }: { searchParams: Promise<{ location?: string }> }) {
+async function HomeContent({ searchParams }: { searchParams: Promise<HomeSearch> }) {
   const { actor } = await pageActor();
   if (actor.role.isSystem) return <SetupDesk actor={actor} />;
   if (actor.role.slug === "vendor") return <VendorHome actor={actor} />;
   if (actor.role.slug === "content-editor" && can(actor, "catalog.view")) {
-    return <ContentEditorHome {...await getCatalogWorkspace(actor)} />;
+    return <ContentEditorHome {...await getCatalogWorkspace(actor, (await searchParams).incomingPage)} />;
   }
 
   const [locations, params] = await Promise.all([myLocations(actor), searchParams]);
@@ -151,7 +153,7 @@ async function HomeContent({ searchParams }: { searchParams: Promise<{ location?
         {locations.length > 1 && <ScopeBar actor={actor} scopeLabel={scopeLabel} locations={locations} selected={selected} />}
         <ReceivingHome initial={home} locationId={selected?.id} greeting={greetingNow()} roleName={actor.role.name} links={{
           receive: linkAt("/admin/inventory/receive"),
-          inventory: linkAt("/admin/inventory"),
+          inventory: home.location ? `/admin/inventory?location=${home.location.id}` : linkAt("/admin/inventory"),
           storage: linkAt("/admin/inventory/storage"),
           incoming: linkAt("/admin/transfers?queue=incoming"),
           sent: linkAt("/admin/transfers?queue=open"),

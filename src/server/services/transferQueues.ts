@@ -1,4 +1,4 @@
-import type { QueryFilter } from "mongoose";
+import type { PipelineStage, QueryFilter } from "mongoose";
 import { hasPermission, isOwnerAdmin } from "@/lib/rbac/permissions";
 import { discrepancyProgress } from "@/lib/transferDiscrepancy";
 import { Location } from "@/models/Location";
@@ -34,6 +34,38 @@ function taskLabel(transfer: TransferView) {
   return discrepancyProgress(transfer).stage === "resolution_pending" ? "Resolve missing pieces" : "Review discrepancy";
 }
 export const awaitingReceipt: QueryFilter<TransferDoc> = { status: "in_transit", items: { $elemMatch: { received: { $ne: true } } } };
+
+/** Count all open shipments and outstanding pieces while loading only the preview rows. */
+export async function awaitingReceiptSummary(scope: QueryFilter<TransferDoc>, limit: number, order: "oldest" | "newest" = "oldest", offset = 0) {
+  type ReceiptFacet = {
+    rows: Parameters<typeof transferViews>[0];
+    counts: { total: number; pieces: number }[];
+  };
+  const rowOrder: PipelineStage.FacetPipelineStage[] = order === "newest"
+    ? [
+      { $set: { sentAt: { $ifNull: ["$dispatchedAt", "$createdAt"] } } },
+      { $sort: { sentAt: -1, _id: -1 } },
+    ]
+    : [{ $sort: { dispatchedAt: 1, _id: 1 } }];
+  const [result] = await Transfer.aggregate<ReceiptFacet>([
+    { $match: { $and: [scope, awaitingReceipt] } },
+    { $facet: {
+      rows: [...rowOrder, { $skip: offset }, { $limit: limit }],
+      counts: [{ $group: {
+        _id: null,
+        total: { $sum: 1 },
+        pieces: { $sum: { $size: { $filter: {
+          input: "$items",
+          as: "piece",
+          cond: { $ne: [{ $ifNull: ["$$piece.received", false] }, true] },
+        } } } },
+      } }],
+    } },
+  ]);
+  const { total, pieces } = result.counts[0] ?? { total: 0, pieces: 0 };
+  return { total, pieces, rows: await transferViews(result.rows) };
+}
+
 const recentFirst = { createdAt: -1, _id: -1 } as const;
 
 export interface TransferTaskRow {

@@ -49,7 +49,8 @@ describe("Manager Head Home", () => {
     // Two requests waiting: one Godown 2 can supply (5 free pieces left), one it cannot.
     const fits = await createTransfer(shop1, { fromLocationId: id("GD2"), toLocationId: id("SH1"), lines: line(4) });
     const tooBig = await createTransfer(shop2, { fromLocationId: id("GD2"), toLocationId: id("SH2"), lines: line(5) });
-    await Transfer.updateOne({ _id: tooBig.id }, { $set: { lines: line(8), createdAt: new Date(Date.now() - DAY) } });
+    await Transfer.updateOne({ _id: tooBig.id }, { $set: { lines: line(8), createdAt: new Date(Date.now() - DAY) } },
+      { timestamps: false, overwriteImmutable: true });
 
     // A stock count waiting for review at Godown 1.
     await StockCount.create({
@@ -59,9 +60,9 @@ describe("Manager Head Home", () => {
 
     const home = await getHeadHome(head);
     expect(home.requests?.total).toBe(2);
-    const [older, newer] = home.requests!.rows;
+    const [newer, older] = home.requests!.rows;
+    expect(newer).toMatchObject({ ref: fits.ref, amount: 4, available: 4, since: fits.createdAt });
     expect(older).toMatchObject({ ref: tooBig.ref, amount: 8, available: 5, from: { name: "Godown 2" }, to: { name: "Shop 2" } });
-    expect(newer).toMatchObject({ ref: fits.ref, amount: 4, available: 4 });
 
     expect(home.onTheRoad.map((alert) => alert.ref)).toEqual([late.ref]);
     expect(home.notSent).toMatchObject([{ ref: held.ref, pieces: 3, from: { name: "Godown 2" }, to: { name: "Shop 2" } }]);
@@ -71,10 +72,10 @@ describe("Manager Head Home", () => {
     expect(problemsAt(home, id("SH1"), now)).toBe(1);
     expect(problemsAt(home, id("GD2"), now)).toBe(1);
     expect(problemsAt(home, id("GD1"), now)).toBe(1);
-    expect(oldestDecision(home)?.decision.ref).toBe("SC-TEST1");
+    expect(oldestDecision(home)?.decision.ref).toBe(tooBig.ref);
 
     const gd2 = home.locations.find((location) => location.code === "GD2")!;
-    expect(gd2).toMatchObject({ available: 3, salesToday: null });
+    expect(gd2).toMatchObject({ available: 5, salesToday: null });
     expect(home.locations.find((location) => location.code === "SH1")).toMatchObject({ arriving: 2, salesToday: 0 });
     expect(home.sales).toMatchObject({ today: 0, week: 0 });
     // Every shop gets a sales bar, even with no sales this week.

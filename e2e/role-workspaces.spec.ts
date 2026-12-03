@@ -19,7 +19,7 @@ const roles: { user: User; home: string | RegExp; menu: string[]; allowed: strin
   { user: "manager", home: /^Good (morning|afternoon|evening)$/, menu: ["Home", "Inventory", "Sales", "Reports"], allowed: "/admin/transfers", denied: "/admin/orders" },
   { user: "salesperson", home: /^Good (morning|afternoon|evening)$/, menu: ["Home", "Inventory", "Sales"], allowed: "/admin/billing/invoices", denied: "/admin/reports" },
   { user: "godownReceiving", home: /^Good (morning|afternoon|evening)$/, menu: ["Home", "Inventory"], allowed: "/admin/inventory/receive", denied: "/admin/inventory/vendors" },
-  { user: "godownDistribution", home: /^Good (morning|afternoon|evening)$/, menu: ["Home", "Inventory"], allowed: "/admin/transfers?queue=incoming", denied: "/admin/inventory/receive" },
+  { user: "godownDistribution", home: /^Good (morning|afternoon|evening)$/, menu: ["Home", "Inventory", "Online orders"], allowed: "/admin/transfers?queue=incoming", denied: "/admin/inventory/receive" },
   { user: "editor", home: "Website catalog", menu: ["Home", "Catalog"], allowed: "/admin/catalog", denied: "/admin/inventory/products" },
   { user: "vendor", home: "Vendor dashboard", menu: ["Home", "Deliveries", "Payments", "My profile"], allowed: "/admin/vendor/deliveries", denied: "/admin/inventory/vendors" },
 ];
@@ -197,7 +197,7 @@ test("content editor works from Home through the catalog filters and listing det
     const [live] = catalog.rows;
     const [unavailable] = soldOut.rows;
     const source = locations.find(({ code }) => code === "GD1")!.id;
-    const destination = locations.find(({ code }) => code === "WEB")!.id;
+    const destination = locations.find(({ code }) => code === "GD2")!.id;
     const vendorId = (vendors.find(({ name }) => name.startsWith("Demo catalog")) ?? vendors[0]).id;
     const receive = (data: object) => write<{ productId: string; sku: string; codes: string[] }>(owner, "/api/inventory/receive", {
       vendorId, locationId: source, ...data,
@@ -214,7 +214,7 @@ test("content editor works from Home through the catalog filters and listing det
       shortDescription: "", description: "Short note", highlights: [], care: "", photoIds: [], seoTitle: "", seoDescription: "", featured: false,
     }, "PUT");
     const transfer = await write<{ id: string; ref: string }>(owner, "/api/transfers", {
-      direct: true, fromLocationId: source, toLocationId: destination, reason: "online_allocation",
+      direct: true, fromLocationId: source, toLocationId: destination, reason: "replenishment",
     });
     const codes = [...ready.codes, ...added.codes];
     await write(owner, "/api/transfers/" + transfer.id + "/dispatch", { codes });
@@ -225,22 +225,31 @@ test("content editor works from Home through the catalog filters and listing det
     const tasks = editor.getByRole("region", { name: "Products requiring your attention" });
     const task = (text: string | RegExp) => tasks.getByRole("listitem").filter({ hasText: text });
     await expect(task(readyName)).toHaveCount(0);
+    const incoming = editor.getByRole("region", { name: "Incoming to Godown 2" });
+    const incomingProducts = incoming.getByRole("list", { name: `Products in ${transfer.ref}` });
+    await expect(incoming).toContainText("Godown 1");
+    await expect(incoming).toContainText("0 of 3 received");
+    await expect(incomingProducts.getByRole("listitem").filter({ hasText: ready.sku })).toContainText("2 pieces on the way");
+    const liveIncoming = incomingProducts.getByRole("listitem").filter({ hasText: live.sku });
+    await expect(liveIncoming).toContainText("Live on website");
+    await expect(liveIncoming.getByRole("link", { name: /^View .* on website$/ })).toBeVisible();
 
     await write(owner, "/api/transfers/" + transfer.id + "/receive", { codes });
     await editor.reload();
+    await expect(incomingProducts).toHaveCount(0);
     await expect(count("New products to prepare")).toHaveText(String(before + 1));
     const readyTask = task(readyName);
     await expect(readyTask).toContainText(ready.sku);
-    await expect(readyTask).toContainText("2 pieces available at WEB");
+    await expect(readyTask).toContainText("2 pieces available at Godown 2");
     await expect(readyTask.getByRole("link", { name: new RegExp(`Prepare listing: ${readyName}`) })).toBeVisible();
     await expect(task(draftName)).toContainText(/at least one photo.*description.*Complete product details/);
     await expect(task("Out of stock")).toHaveCount(0);
-    const receipts = editor.getByRole("complementary", { name: "Recent inventory updates" });
+    const receipts = editor.getByRole("complementary", { name: "Recently received at Godown 2" });
     const replenishment = receipts.getByRole("listitem").filter({ hasText: live.sku });
     await expect(replenishment).toContainText(transfer.ref);
     await expect(replenishment).toContainText("+1 piece received");
     await expect(replenishment).toContainText(/Restocked|Back in stock/);
-    await expect(replenishment).toContainText(/updated automatically|restored automatically/);
+    await expect(replenishment).toContainText(/updated automatically|restored automatically/i);
     await expect(replenishment.getByRole("link", { name: /^View on website:/ })).toHaveAttribute("href", /^\/shop\/sarees\//);
     const onboarding = receipts.getByRole("listitem").filter({ hasText: ready.sku });
     await expect(onboarding).toContainText("New product");
@@ -255,7 +264,7 @@ test("content editor works from Home through the catalog filters and listing det
     await summary.getByRole("link", { name: "New products to prepare", exact: true }).click();
     const cards = editor.getByRole("list", { name: "Catalog products" });
     const card = cards.getByRole("link", { name: new RegExp(readyName) });
-    await expect(card).toContainText(/MRP.*2 pieces available at WEB.*Prepare listing/);
+    await expect(card).toContainText(/MRP.*2 pieces available at Godown 2.*Prepare listing/);
     await expect(card.locator("img")).toBeVisible();
     await card.click();
     await expect(editor.getByLabel("Colour", { exact: true })).toHaveValue("Copper");
@@ -263,7 +272,7 @@ test("content editor works from Home through the catalog filters and listing det
     await expect(master).toContainText(ready.sku);
     await expect(master).toContainText("Cotton saree");
     await expect(master).toContainText("₹2,400");
-    await expect(master).toContainText("2 pieces available at WEB");
+    await expect(master).toContainText("2 pieces available at Godown 2");
     for (const label of ["Short description", "Full description", "Search description"]) {
       const field = editor.getByLabel(label, { exact: true });
       await expect(field).toBeEmpty();
@@ -292,12 +301,12 @@ test("content editor works from Home through the catalog filters and listing det
     await expect(cards.getByRole("link", { name: new RegExp(draftName) })).toContainText("Continue editing");
     await editor.getByRole("navigation", { name: "CRM navigation" }).getByRole("link", { name: "Home" }).click();
     await summary.getByRole("link", { name: "Out of stock", exact: true }).click();
-    await expect(editor.getByRole("combobox", { name: "WEB stock", exact: true })).toHaveValue("out-of-stock");
+    await expect(editor.getByRole("combobox", { name: "Godown 2 stock", exact: true })).toHaveValue("out-of-stock");
     await editor.getByLabel("Search catalog", { exact: true }).fill(unavailable.sku);
     await editor.getByRole("button", { name: "Apply filters" }).click();
     await expect(cards.getByRole("link")).toHaveCount(1);
     const soldOutCard = cards.getByRole("link").filter({ hasText: unavailable.sku });
-    await expect(soldOutCard).toContainText(/Live on website.*0 pieces available at WEB.*Out of stock.*Edit listing/);
+    await expect(soldOutCard).toContainText(/Live on website.*0 pieces available at Godown 2.*Out of stock.*Edit listing/);
   } finally {
     await Promise.all([editor.close(), shopper.close()]);
   }
@@ -877,13 +886,14 @@ test("the shop request and direct transfer both reach Shop 1 through the right r
 
     await distribution.goto("/admin/transfers?mode=direct");
     const directReason = distribution.getByLabel("Transfer reason", { exact: true });
+    const destination = distribution.getByLabel("Destination — applies to all pieces");
     await expect(directReason).toBeEnabled();
-    await directReason.selectOption("online_allocation");
-    await expect(distribution.getByRole("button", { name: "Scan pieces directly" })).toBeDisabled();
-    await distribution.getByLabel("Destination — applies to all pieces").selectOption({ label: "SH1 · Shop 1" });
-    await expect(directReason).toHaveValue("");
+    await expect(destination.locator("option").filter({ hasText: /^WEB · E-Commerce$/ })).toHaveCount(0);
     await expect(directReason.locator('option[value="online_allocation"]')).toHaveCount(0);
     await directReason.selectOption("replenishment");
+    await expect(distribution.getByRole("button", { name: "Scan pieces directly" })).toBeDisabled();
+    await destination.selectOption({ label: "SH1 · Shop 1" });
+    await expect(directReason).toHaveValue("replenishment");
     await distribution.getByRole("button", { name: "Scan pieces directly" }).click();
     await expect(distribution.getByText("Ready to dispatch", { exact: true })).toBeVisible();
     const directTimeline = distribution.getByRole("complementary", { name: "Transfer timeline" });

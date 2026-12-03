@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Forbidden, PageHeader } from "@/components/admin/PageHeader";
-import { CatalogStatusBadge, webQuantity } from "@/components/admin/catalog/CatalogStatus";
+import { CatalogStatusBadge, onlineQuantity } from "@/components/admin/catalog/CatalogStatus";
 import { formatINR } from "@/lib/money";
 import { pageActor } from "@/server/page";
 import { listCatalog, type CatalogStatus } from "@/server/services/catalog";
@@ -16,9 +16,9 @@ const TABS: { key: "all" | CatalogStatus; label: string }[] = [
 ];
 
 const AVAILABILITY = [
-  { key: "all", label: "All WEB stock" },
-  { key: "in-stock", label: "In stock at WEB" },
-  { key: "out-of-stock", label: "No available WEB stock" },
+  { key: "all", label: "All stock levels" },
+  { key: "in-stock", label: "In stock at Godown 2" },
+  { key: "out-of-stock", label: "Out of stock at Godown 2" },
 ] as const;
 const PAGE_SIZE = 40;
 const ACTIONS: Record<CatalogStatus, string> = { published: "Edit listing", draft: "Continue editing", unlisted: "Prepare listing" };
@@ -48,7 +48,7 @@ export default async function CatalogPage({ searchParams }: {
       <PageHeader
         eyebrow="Website · Content"
         title="Online catalog"
-        description="Find product designs by name or SKU, then filter by publishing status or available WEB stock."
+        description="Search by name or SKU and filter by publishing status or Godown 2 stock."
         actions={<Link href="/shop" target="_blank" rel="noopener" className="btn btn-ghost">View website</Link>}
       />
 
@@ -69,7 +69,7 @@ export default async function CatalogPage({ searchParams }: {
             <input name="q" defaultValue={q} maxLength={80} className="field mt-1" placeholder="Name or SKU" />
           </label>
           <label className="min-w-40 grow text-sm font-semibold sm:max-w-xs">
-            WEB stock
+            Godown 2 stock
             <select name="availability" defaultValue={availability} className="field mt-1">
               {AVAILABILITY.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}
             </select>
@@ -82,7 +82,7 @@ export default async function CatalogPage({ searchParams }: {
         <div className="panel p-10 text-center text-sm text-ink-soft">
           {counts.all === 0 && !q && availability === "all"
             ? "Products appear here once stock is received at a godown."
-            : "No designs match these filters. Try a different status or WEB stock filter."}
+            : "No designs match these filters. Try a different status or stock filter."}
         </div>
       ) : (
         <ul aria-label="Catalog products" className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
@@ -104,7 +104,7 @@ export default async function CatalogPage({ searchParams }: {
                     <span className="code break-all text-gold">{r.sku}</span>
                     <span>MRP <span className="code whitespace-nowrap">{formatINR(r.mrp)}</span></span>
                   </p>
-                  <p className="mt-2 text-xs text-ink-soft">{webQuantity(r.availableQuantity)}</p>
+                  <p className="mt-2 text-xs text-ink-soft">{onlineQuantity(r.availableQuantity)}</p>
                   {r.status === "published" && r.availableQuantity === 0 && <p className="text-xs font-semibold text-madder">Out of stock</p>}
                   <p className="mt-auto pt-2 text-xs font-semibold text-ink group-hover:text-gold">{ACTIONS[r.status]}</p>
                 </div>

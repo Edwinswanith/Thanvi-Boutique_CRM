@@ -70,6 +70,7 @@ async function shipment(source: Actor, destination: Actor, from: string, to: str
     transfer = await receiveTransfer(destination, transfer.id, {
       codes: arrived,
       binId: shelf, final: state === "short",
+      reason: state === "short" ? "fewer_arrived" : undefined,
       missingCodes: state === "short" ? transfer.items.filter((item) => !item.received && !arrived.includes(item.code)).map((item) => item.code) : [],
     });
   }
@@ -242,8 +243,8 @@ async function main() {
     if (sample.cancel) await cancelTestOrder(owner, sample.id);
   }
 
-  const webOnHand = await Item.distinct("productId", { locationId: location("WEB"), status: "available" });
-  assert.equal(webOnHand.length, listings.length);
+  const onlineOnHand = await Item.distinct("productId", { locationId: location("GD2"), status: "available" });
+  assert.equal(onlineOnHand.length, listings.length);
   const stock = await stockSummary(owner);
   const history = await StockMovement.find({ code: soldCode }).sort({ createdAt: 1 }).lean();
   assert.deepEqual(history.map((event) => event.type), ["receive", "dispatch", "transfer_receive", "dispatch", "transfer_receive", "sale"]);
@@ -251,8 +252,9 @@ async function main() {
   assert.equal(orders.length, 3);
   for (const order of orders) {
     const item = await Item.findById(order.lines[0].itemIds[0]).orFail().lean();
-    assert.equal(item.status, order.status === "cancelled" ? "available" : "sold");
-    assert.equal(String(item.locationId), location("WEB"));
+    const status = order.fulfilment && ["ready_to_pick", "picking", "packed"].includes(order.fulfilment.stage) ? "reserved" : "sold";
+    assert.equal(item.status, order.status === "cancelled" ? "available" : status);
+    assert.equal(String(item.locationId), String(order.fulfilment?.locationId ?? order.locationId));
   }
 
   const manifest = {
@@ -268,7 +270,7 @@ async function main() {
     incoming: { id: incoming.id, ref: incoming.ref },
     shortage: { id: shortage.id, ref: shortage.ref },
     stockCounts: { review: pendingCount.id, posted: completedCount.id },
-    orders: orders.map((order) => ({ id: order._id, status: order.status, paymentStatus: order.paymentStatus })),
+    orders: orders.map((order) => ({ id: order._id, status: order.status, paymentStatus: order.paymentStatus, fulfilment: order.fulfilment?.stage })),
   };
   await writeFile(path.join(demoDir, "demo-records.json"), JSON.stringify(manifest, null, 2) + "\n");
   await AppMeta.updateOne({ key: READY_KEY }, { $setOnInsert: { key: READY_KEY } }, { upsert: true });

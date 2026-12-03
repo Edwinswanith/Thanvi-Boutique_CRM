@@ -27,14 +27,14 @@ export default async function globalSetup(): Promise<void> {
     }
   }
   await seedDemoCatalog(path.join(process.cwd(), "seed-assets", "demo-sarees"));
-  const online = await Location.findOne({ code: "WEB" }).orFail();
+  const godown = await Location.findOne({ code: "GD2" }).orFail();
   const products = await Product.find({ name: /Pochampally Pattu|Kota Cotton/i }).lean();
   await Item.insertMany(products.flatMap((product) => [1, 2].map((piece) => ({
-    code: `${product.sku}-WEB-${piece}`,
+    code: `${product.sku}-GD2-${piece}`,
     productId: product._id,
     sku: product.sku,
     vendorId: product.vendorId,
-    locationId: online._id,
+    locationId: godown._id,
     status: "available",
   }))));
   await seedDemoSales();

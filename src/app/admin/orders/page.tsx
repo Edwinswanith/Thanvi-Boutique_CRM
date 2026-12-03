@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Forbidden, PageHeader } from "@/components/admin/PageHeader";
 import { formatINR } from "@/lib/money";
+import { fulfilmentLabel, ONLINE_ORDERS_HREF, OPEN_FULFILMENT_STAGES } from "@/lib/onlineOrders";
 import { Order } from "@/models/Order";
 import { can } from "@/server/actor";
 import { pageActor } from "@/server/page";
@@ -38,7 +39,12 @@ export default async function OnlineOrdersPage() {
                 <td className="px-4 py-3">{formatINR(order.total)}</td>
                 <td className="px-4 py-3">
                   <p className="capitalize">{order.status}</p>
-                  {order.test && order.status === "confirmed" && can(actor, "orders.edit") && <CancelOrderButton id={order._id} />}
+                  {order.fulfilment && order.status === "confirmed" && (
+                    <Link href={`${ONLINE_ORDERS_HREF}/${order._id}`} className="block text-sm underline">{fulfilmentLabel[order.fulfilment.stage]}</Link>
+                  )}
+                  {order.test && order.status === "confirmed" && can(actor, "orders.edit") &&
+                    (!order.fulfilment || OPEN_FULFILMENT_STAGES.some((stage) => stage === order.fulfilment?.stage)) &&
+                    <CancelOrderButton id={order._id} />}
                 </td>
               </tr>
             ))}

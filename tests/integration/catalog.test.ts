@@ -3,6 +3,7 @@ import { hasPermission } from "@/lib/rbac/permissions";
 import { Product } from "@/models/Product";
 import { Item } from "@/models/Item";
 import { Location } from "@/models/Location";
+import { Transfer } from "@/models/Transfer";
 import { Vendor } from "@/models/Vendor";
 import { getCatalogWorkspace, getListingEditor, listCatalog, saveListing, setPublished } from "@/server/services/catalog";
 import { savePhoto } from "@/server/services/files";
@@ -143,10 +144,11 @@ describe("catalog editor", () => {
 });
 
 describe("content editor workspace", () => {
-  it("counts designs and shows catalog work from confirmed WEB stock and saved listing status", async () => {
-    const [editor, owner, web, godown] = await Promise.all([
+  it("counts designs and shows catalog work from confirmed Godown 2 stock", async () => {
+    const [editor, owner, gd2, godown, legacyWeb] = await Promise.all([
       actorWithRole("content-editor"), actorWithRole("owner"),
-      Location.findOne({ code: "WEB" }).orFail(), Location.findOne({ code: "GD1" }).orFail(),
+      Location.findOne({ code: "GD2" }).orFail(), Location.findOne({ code: "GD1" }).orFail(),
+      Location.findOne({ code: "WEB" }).orFail(),
     ]);
     const pic = await photo(editor.id);
     const live = await product("Published Copper Saree", 135_000);
@@ -165,19 +167,28 @@ describe("content editor workspace", () => {
       return { productId: id, sku: p.sku, vendorId: p.vendorId, code, locationId, status };
     };
     await Item.insertMany([
-      piece(live, "LIVE-001", web.id), piece(live, "LIVE-002", godown.id),
-      piece(soldOut, "SOLD-001", web.id, "reserved"), piece(soldOut, "SOLD-002", godown.id),
-      piece(draft, "DRAFT-001", web.id), piece(godownOnly, "GODOWN-001", godown.id),
+      piece(live, "LIVE-001", gd2.id), piece(live, "LIVE-002", godown.id),
+      piece(soldOut, "SOLD-001", gd2.id, "reserved"), piece(soldOut, "SOLD-002", legacyWeb.id),
+      piece(draft, "DRAFT-001", gd2.id), piece(godownOnly, "GODOWN-001", godown.id),
       piece(ready, "READY-001", godown.id), piece(ready, "READY-002", godown.id),
     ]);
-    const transfer = await createTransfer(owner, { fromLocationId: godown.id, toLocationId: web.id, direct: true, reason: "online_allocation" });
-    await dispatchTransfer(owner, transfer.id, { codes: ["LIVE-002", "READY-001", "READY-002"] });
+    const transfer = await createTransfer(owner, { fromLocationId: godown.id, toLocationId: gd2.id, direct: true });
+    const dispatched = await dispatchTransfer(owner, transfer.id, { codes: ["LIVE-002", "READY-001", "READY-002"] });
     expect(await getCatalogWorkspace(editor)).toMatchObject({
       summary: { live: 2, ready: 0, drafts: 1, outOfStock: 1 },
       // Out-of-stock listings are counted but are not content tasks.
       tasks: [
         { productId: draft, action: "Complete product details", detail: expect.stringMatching(/photo.*description/), availableQuantity: 1 },
       ],
+      incoming: {
+        total: 1, pieces: 3, rows: [{
+          ref: transfer.ref, from: godown.name, to: gd2.name, sent: 3, received: 0, sentAt: dispatched.dispatchedAt,
+          products: [
+            { quantity: 1, catalog: { productId: live, status: "published", availableQuantity: 1, slug: "published-copper" } },
+            { quantity: 2, catalog: { productId: ready, status: "unlisted", availableQuantity: 0, slug: null } },
+          ],
+        }],
+      },
       receipts: [],
       // Both live listings have a single photo, so both miss the optional "3 or more photos" item.
       quality: { live: 2, fewPhotos: 2 },
@@ -187,6 +198,9 @@ describe("content editor workspace", () => {
     await receiveTransfer(owner, transfer.id, { codes: ["LIVE-002"] });
     expect(await getCatalogWorkspace(editor)).toMatchObject({
       summary: { live: 2, ready: 0, drafts: 1, outOfStock: 1 },
+      incoming: { total: 1, pieces: 2, rows: [{
+        ref: transfer.ref, received: 1, products: [{ quantity: 2, catalog: { productId: ready, availableQuantity: 0 } }],
+      }] },
       receipts: [{ productId: live, quantity: 1, reference: transfer.ref, published: true, kind: "restocked", availableQuantity: 2, slug: "published-copper" }],
     });
     expect(await getPublishedBySlug("published-copper")).toMatchObject({ availableQuantity: 2 });
@@ -194,6 +208,7 @@ describe("content editor workspace", () => {
     await receiveTransfer(owner, transfer.id, { codes: ["READY-001", "READY-002"] });
     const workspace = await getCatalogWorkspace(editor);
     expect(workspace.summary).toEqual({ live: 2, ready: 1, drafts: 1, outOfStock: 1 });
+    expect(workspace.incoming).toMatchObject({ total: 0, pieces: 0, rows: [] });
     expect(workspace.tasks.map((task) => task.productId)).toEqual([ready, draft]);
     expect(workspace.tasks[0]).toMatchObject({
       action: "Prepare listing", availableQuantity: 2, coverPhotoId: pic, detail: expect.stringMatching(/description/),
@@ -213,6 +228,32 @@ describe("content editor workspace", () => {
     expect(view).toMatchObject({ exists: false, product: { colour: "Copper", fabric: "Cotton", availableQuantity: 2, photoIds: [pic] } });
     expect(view.product).not.toHaveProperty("costPrice");
     expect(await listPublished()).toHaveLength(2);
+  });
+
+  it("pages Godown 2 transfers newest-first and excludes other destinations", async () => {
+    const [editor, godown, gd2, shop, legacyWeb] = await Promise.all([
+      actorWithRole("content-editor"),
+      Location.findOne({ code: "GD1" }).orFail(),
+      Location.findOne({ code: "GD2" }).orFail(),
+      Location.findOne({ code: "SH1" }).orFail(),
+      Location.findOne({ code: "WEB" }).orFail(),
+    ]);
+    const id = await product("Incoming Silk", 100_000);
+    const incoming = await Product.findById(id).orFail();
+    const items = await Item.insertMany([gd2, gd2, gd2, gd2, shop, legacyWeb].map((destination, i) => ({
+      code: `SHIP-${i}`, productId: id, sku: incoming.sku, vendorId: incoming.vendorId,
+      locationId: destination.id, status: "in_transit",
+    })));
+    await Transfer.insertMany(items.map((item, i) => ({
+      ref: `TR-SHIP-${i}`, fromLocationId: godown.id, toLocationId: item.locationId, direct: true, status: "in_transit",
+      dispatchedAt: new Date(Date.UTC(2026, 0, 1, 0, i)),
+      items: [{ itemId: item.id, code: item.code, received: false }],
+    })));
+    const first = (await getCatalogWorkspace(editor)).incoming;
+    expect(first).toMatchObject({ total: 4, pieces: 4, page: 1, pages: 2 });
+    expect(first.rows.map((row) => row.ref)).toEqual(["TR-SHIP-3", "TR-SHIP-2", "TR-SHIP-1"]);
+    const second = (await getCatalogWorkspace(editor, "2")).incoming;
+    expect(second).toMatchObject({ total: 4, pieces: 4, page: 2, pages: 2, rows: [{ ref: "TR-SHIP-0" }] });
   });
 });
 
@@ -246,21 +287,21 @@ describe("storefront helpers", () => {
     expect(await liveCollections()).toEqual([{ key: "silk", cover: `/api/media/${pic}` }]);
     const fresh = await publishedBySlugs(["silk-live", "cotton-draft", "BAD SLUG", "silk-live"]);
     expect(fresh).toEqual([{ slug: "silk-live", title: "Silk Live", price: 200_000, availableQuantity: 0, image: `/api/media/${pic}`, colour: "Warm Blue", collection: "Silk" }]);
-    const [productRow, web, godown] = await Promise.all([
+    const [productRow, gd2, godown] = await Promise.all([
       Product.findById(live).orFail(),
-      Location.findOne({ code: "WEB" }).orFail(),
+      Location.findOne({ code: "GD2" }).orFail(),
       Location.findOne({ code: "GD1" }).orFail(),
     ]);
     const piece = { productId: live, sku: productRow.sku, vendorId: productRow.vendorId };
     await Item.create([
-      { ...piece, code: "QA-001", locationId: web.id, status: "available" },
-      { ...piece, code: "QA-002", locationId: web.id, status: "in_transit" },
+      { ...piece, code: "QA-001", locationId: gd2.id, status: "available" },
+      { ...piece, code: "QA-002", locationId: gd2.id, status: "in_transit" },
       { ...piece, code: "QA-003", locationId: godown.id, status: "available" },
     ]);
     expect(await getPublishedBySlug("silk-live")).toMatchObject({ availableQuantity: 1 });
     expect(await publishedBySlugs(["silk-live"])).toEqual([{ ...fresh[0], availableQuantity: 1 }]);
     const owner = await actorWithRole("owner");
-    const transfer = await createTransfer(owner, { fromLocationId: godown.id, toLocationId: web.id, direct: true });
+    const transfer = await createTransfer(owner, { fromLocationId: godown.id, toLocationId: gd2.id, direct: true });
     await dispatchTransfer(owner, transfer.id, { codes: ["QA-003"] });
     expect(await getPublishedBySlug("silk-live")).toMatchObject({ availableQuantity: 1 });
     await receiveTransfer(owner, transfer.id, { codes: ["QA-003"] });
@@ -271,11 +312,11 @@ describe("storefront helpers", () => {
   });
 });
 
-describe("recent WEB inventory updates", () => {
+describe("recent Godown 2 inventory updates", () => {
   it("separates manual onboarding from automatic restocks without creating tasks or listings", async () => {
-    const [editor, owner, web, godown] = await Promise.all([
+    const [editor, owner, gd2, godown] = await Promise.all([
       actorWithRole("content-editor"), actorWithRole("owner"),
-      Location.findOne({ code: "WEB" }).orFail(), Location.findOne({ code: "GD1" }).orFail(),
+      Location.findOne({ code: "GD2" }).orFail(), Location.findOne({ code: "GD1" }).orFail(),
     ]);
     const pic = await photo(editor.id);
     const restock = await product("Restock Silk", 100_000);
@@ -294,10 +335,10 @@ describe("recent WEB inventory updates", () => {
       return { productId: id, sku: p.sku, vendorId: p.vendorId, code, locationId, status: "available" };
     };
     await Item.insertMany([
-      piece(restock, "RS-001", web.id), piece(restock, "RS-002", godown.id), piece(empty, "SO-001", godown.id),
+      piece(restock, "RS-001", gd2.id), piece(restock, "RS-002", godown.id), piece(empty, "SO-001", godown.id),
       piece(draft, "DR-001", godown.id), piece(fresh, "FR-001", godown.id), piece(later, "LT-001", godown.id),
     ]);
-    const transfer = await createTransfer(owner, { fromLocationId: godown.id, toLocationId: web.id, direct: true, reason: "online_allocation" });
+    const transfer = await createTransfer(owner, { fromLocationId: godown.id, toLocationId: gd2.id, direct: true });
     await dispatchTransfer(owner, transfer.id, { codes: ["RS-002", "SO-001", "DR-001", "FR-001", "LT-001"] });
     await receiveTransfer(owner, transfer.id, { codes: ["RS-002", "SO-001", "DR-001", "FR-001", "LT-001"] });
     // Published after its stock arrived: the receipt was onboarding stock, now live.

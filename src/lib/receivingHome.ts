@@ -53,7 +53,8 @@ export interface ReceivingHomeData {
   receipts: TodayReceipt[];
   unshelved: { total: number; products: UnshelvedProduct[] } | null;
   send: { total: number; rows: ReceivingTransfer[] } | null;
-  onTheWay: { total: number; rows: ReceivingTransfer[] } | null;
+  /** Open shipments, their total outstanding pieces, and the oldest preview rows. */
+  onTheWay: { total: number; pieces: number; rows: ReceivingTransfer[] } | null;
   /** Stock coming back to this godown (returns); null when the role cannot receive. */
   incoming: { total: number; rows: ReceivingTransfer[] } | null;
 }
@@ -66,7 +67,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export const receiptPieces = (home: ReceivingHomeData) => home.receipts.reduce((total, receipt) => total + receipt.pieces, 0);
 
 export function piecesOnTheWay(home: ReceivingHomeData): number {
-  return (home.onTheWay?.rows ?? []).reduce((total, row) => total + Math.max(0, (row.pieces ?? 0) - row.received), 0);
+  return home.onTheWay?.pieces ?? 0;
 }
 
 export function isLate(since: string, now: number): boolean {

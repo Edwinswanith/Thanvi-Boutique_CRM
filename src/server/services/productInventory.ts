@@ -1,14 +1,18 @@
-import { Types } from "mongoose";
+import mongoose, { Types } from "mongoose";
 import { cache } from "react";
 import { z } from "zod";
 import { AppError } from "@/lib/api";
 import { isReprintable, MAX_REPRINT_LABELS, REPRINTABLE_STATUSES } from "@/lib/pieceLabels";
+import { isOwnerAdmin } from "@/lib/rbac/permissions";
 import { Bin } from "@/models/Bin";
 import { Item, ITEM_STATUSES, type ItemStatus } from "@/models/Item";
 import { Location } from "@/models/Location";
 import { Product } from "@/models/Product";
 import { can, type Actor } from "@/server/actor";
 import { locationFilter, oid } from "@/server/scope";
+import { writeAudit } from "./audit";
+import { deletePhotos, savePhoto } from "./files";
+import { myLocations } from "./myLocations";
 import { escapeRegex } from "./stock";
 
 /**
@@ -46,6 +50,7 @@ export interface LocationStock {
 
 export interface ProductInventory {
   product: ProductHeader;
+  canAddPhoto: boolean;
   /** "company" for all-location roles, otherwise the assigned locations. */
   scope: { kind: "company" | "assigned"; locations: string[] };
   totals: StatusCounts;
@@ -70,10 +75,52 @@ export const visibleProduct = cache(async (actor: Actor, productId: string) => {
   return product;
 });
 
+async function canUploadProductPhoto(actor: Actor, productId: Types.ObjectId): Promise<boolean> {
+  if (!can(actor, "products.edit") || !can(actor, "products.view") || !can(actor, "inventory.view")) return false;
+  if (isOwnerAdmin(actor.role)) return true;
+  const canReceiveTransfers = can(actor, "transfers.receive");
+  const canReceiveFromVendors = can(actor, "inventory.create");
+  if (!canReceiveTransfers && !canReceiveFromVendors) return false;
+  const receivingLocations = (await myLocations(actor, ["godown"]))
+    .filter((location) => canReceiveTransfers || location.acceptsVendorStock)
+    .map(({ id }) => new Types.ObjectId(id));
+  // A dispatched item already points to its destination. Wait for the receipt before enabling uploads there.
+  return receivingLocations.length > 0 && Boolean(await Item.exists({
+    productId, locationId: { $in: receivingLocations }, status: { $nin: ["in_transit", "missing"] },
+  }));
+}
+
+export async function addMissingProductPhoto(actor: Actor, productId: string, file: File) {
+  const id = oid(productId, "product");
+  if (!await canUploadProductPhoto(actor, id)) throw new AppError("Only authorized godown staff can add the photo after receiving stock.", 403);
+  const product = await visibleProduct(actor, productId);
+  if (product.photoIds?.length) throw new AppError("This product already has a photo.", 409);
+
+  const photoId = await savePhoto(file, actor.id);
+  try {
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const updated = await Product.updateOne({ _id: id, "photoIds.0": { $exists: false } }, { $set: { photoIds: [photoId] } }, { session });
+        if (!updated.modifiedCount) throw new AppError("This product already has a photo.", 409);
+        await writeAudit(actor, { action: "product.photo.add", entity: "product", entityId: productId, reference: product.sku, after: { photoId } }, session);
+      });
+    } finally {
+      await session.endSession();
+    }
+    return { id: photoId };
+  } catch (error) {
+    // Delete the upload only when the database confirms it is unattached.
+    const attached = await Product.exists({ _id: id, photoIds: photoId }).catch(() => undefined);
+    if (attached === null) await deletePhotos([photoId]);
+    throw error;
+  }
+}
+
 export async function getProductInventory(actor: Actor, productId: string): Promise<ProductInventory> {
   const product = await visibleProduct(actor, productId);
   const scope = { productId: product._id, ...locationFilter(actor) };
-  const [grouped, binned, assigned] = await Promise.all([
+  const [grouped, binned, assigned, canAddPhoto] = await Promise.all([
     Item.aggregate<{ _id: { l: Types.ObjectId; s: ItemStatus }; n: number }>([
       { $match: scope }, { $group: { _id: { l: "$locationId", s: "$status" }, n: { $sum: 1 } } },
     ]),
@@ -82,6 +129,7 @@ export async function getProductInventory(actor: Actor, productId: string): Prom
       { $group: { _id: { l: "$locationId", b: "$binId" }, n: { $sum: 1 } } },
     ]),
     actor.role.allLocations ? [] : Location.find(locationFilter(actor, "_id"), { name: 1 }).sort({ name: 1 }).lean(),
+    product.photoIds?.length ? false : canUploadProductPhoto(actor, product._id),
   ]);
   const locationIds = [...new Set(grouped.map(({ _id }) => String(_id.l)))];
   const [locations, bins] = await Promise.all([
@@ -92,6 +140,7 @@ export async function getProductInventory(actor: Actor, productId: string): Prom
   const totals = emptyCounts();
   for (const g of grouped) totals[g._id.s] += g.n;
   return {
+    canAddPhoto,
     product: {
       id: String(product._id), sku: product.sku, name: product.name, category: product.category, hsn: product.hsn,
       color: product.color ?? "", fabric: product.fabric ?? "", mrp: product.mrp,

@@ -6,13 +6,12 @@ import { Item } from "@/models/Item";
 import { Location } from "@/models/Location";
 import { Product } from "@/models/Product";
 import { StockMovement } from "@/models/StockMovement";
-import { Transfer } from "@/models/Transfer";
 import { Vendor } from "@/models/Vendor";
 import { can, type Actor } from "@/server/actor";
 import { assertLocation } from "@/server/scope";
 import { myLocations } from "./myLocations";
-import { awaitingReceipt, listTransferTasks } from "./transferQueues";
-import { transferScope, transferViews, type TransferView } from "./transfers";
+import { awaitingReceiptSummary, listTransferTasks } from "./transferQueues";
+import { transferScope, type TransferView } from "./transfers";
 
 const ROWS = 3;
 const QUEUE_LIMIT = 50;
@@ -79,13 +78,8 @@ async function unshelved(locationId: Types.ObjectId): Promise<{ total: number; p
 
 /** Sent from here and not yet scanned in at the other end. */
 async function onTheWay(actor: Actor, locationId: Types.ObjectId) {
-  const filter = { $and: [transferScope(actor), awaitingReceipt, { fromLocationId: locationId }] };
-  const [total, docs] = await Promise.all([
-    Transfer.countDocuments(filter),
-    Transfer.find(filter).sort({ dispatchedAt: 1, _id: 1 }).limit(ROWS).lean(),
-  ]);
-  const rows = (await transferViews(docs)).map((view) => toRow(view, view.dispatchedAt ?? view.createdAt, view.dispatchedBy));
-  return { total, rows };
+  const summary = await awaitingReceiptSummary({ $and: [transferScope(actor), { fromLocationId: locationId }] }, ROWS);
+  return { ...summary, rows: summary.rows.map((view) => toRow(view, view.dispatchedAt ?? view.createdAt, view.dispatchedBy)) };
 }
 
 /**

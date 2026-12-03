@@ -4,7 +4,7 @@ import { Location } from "@/models/Location";
 import { Product } from "@/models/Product";
 import { Transfer } from "@/models/Transfer";
 import { canAccessLocation, type Actor } from "@/server/actor";
-import { locationFilter, oid } from "@/server/scope";
+import { assertLocation, locationFilter, oid } from "@/server/scope";
 import { myLocations } from "./myLocations";
 
 export interface StockRow {
@@ -90,10 +90,14 @@ export interface ProductRow {
 
 /** Tests a candidate product against the actor's locations without fetching location-wide SKU lists. */
 export function scopedProductStages(actor: Actor): PipelineStage[] {
-  return actor.role.allLocations ? [] : [
+  return actor.role.allLocations ? [] : productsWithPieces(locationFilter(actor));
+}
+
+function productsWithPieces(scope: Record<string, unknown>): PipelineStage[] {
+  return [
     { $lookup: {
       from: Item.collection.name, localField: "_id", foreignField: "productId", as: "visiblePiece",
-      pipeline: [{ $match: locationFilter(actor) }, { $limit: 1 }, { $project: { _id: 1 } }],
+      pipeline: [{ $match: scope }, { $limit: 1 }, { $project: { _id: 1 } }],
     } },
     { $match: { "visiblePiece.0": { $exists: true } } },
     { $unset: "visiblePiece" },
@@ -101,13 +105,14 @@ export function scopedProductStages(actor: Actor): PipelineStage[] {
 }
 
 /** Products with piece counts at the actor's locations, restricted to the requested page. */
-export async function listProductPage(actor: Actor, q = "", requestedPage = 1) {
+export async function listProductPage(actor: Actor, q = "", requestedPage = 1, { availableAt }: { availableAt?: string } = {}) {
+  if (availableAt) assertLocation(actor, availableAt);
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1_000_000 ? requestedPage : 1;
-  const limit = 25;
+  const limit = availableAt ? 50 : 25;
   const search = q.trim()
     ? { $or: [{ sku: q.trim().toUpperCase() }, { name: { $regex: escapeRegex(q.trim()), $options: "i" } }, { category: { $regex: escapeRegex(q.trim()), $options: "i" } }] }
     : {};
-  const scope = locationFilter(actor);
+  const scope = availableAt ? { locationId: oid(availableAt, "location") } : locationFilter(actor);
   type Row = Omit<ProductRow, "id" | "available" | "sold" | "total"> & { _id: Types.ObjectId; counts: { _id: ItemStatus; n: number }[] };
   const [result] = await Product.aggregate<{ rows: Row[]; count: { total: number }[] }>([
     { $match: search },
@@ -115,7 +120,7 @@ export async function listProductPage(actor: Actor, q = "", requestedPage = 1) {
       sku: 1, name: 1, category: 1, hsn: 1, mrp: 1, createdAt: 1, photoId: { $arrayElemAt: ["$photoIds", 0] },
       ...(actor.role.confidential ? { costPrice: 1 } : {}),
     } },
-    ...scopedProductStages(actor),
+    ...(availableAt ? productsWithPieces({ ...scope, status: "available" }) : scopedProductStages(actor)),
     { $facet: {
       count: [{ $count: "total" }],
       rows: [

@@ -21,9 +21,14 @@ const home = (patch: Partial<HeadHomeData> = {}): HeadHomeData => ({
 });
 
 describe("Manager Head Home rules", () => {
-  it("labels waiting time in hours, then days, and flags 2 days or more", () => {
-    expect(waitingLabel(daysAgo(0.1), NOW)).toBe("2 h waiting");
-    expect(waitingLabel(daysAgo(0.001), NOW)).toBe("1 h waiting");
+  it("labels actual waiting time and flags 2 days or more", () => {
+    const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+    expect(waitingLabel(minutesAgo(-0.5), NOW)).toBe("Just now");
+    expect(waitingLabel(minutesAgo(0.9), NOW)).toBe("Just now");
+    expect(waitingLabel(minutesAgo(1), NOW)).toBe("1 min waiting");
+    expect(waitingLabel(minutesAgo(59.9), NOW)).toBe("59 min waiting");
+    expect(waitingLabel(minutesAgo(60), NOW)).toBe("1 h waiting");
+    expect(waitingLabel(minutesAgo(65), NOW)).toBe("1 h 5 min waiting");
     expect(waitingLabel(daysAgo(1.5), NOW)).toBe("1 day waiting");
     expect(waitingLabel(daysAgo(4), NOW)).toBe("4 days waiting");
     expect(isLate(daysAgo(1.9), NOW)).toBe(false);

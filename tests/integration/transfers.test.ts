@@ -559,7 +559,7 @@ describe("stock transfers with separate approval and dispatch", () => {
     await expect(receiveTransfer(webHead, shop.id, { codes: [shopCode] })).rejects.toMatchObject({ status: 403 });
     await expect(validateReceiptScan(webHead, transfer.id, { code: shopCode })).rejects.toThrow("another transfer");
     expect(await validateReceiptScan(webHead, transfer.id, { code: first })).toEqual({ code: first });
-    expect(await getPublishedBySlug("web-receipt")).toMatchObject({ availableQuantity: 0 });
+    expect(await getPublishedBySlug("web-receipt")).toMatchObject({ availableQuantity: 7 });
 
     const partial = await receiveTransfer(webHead, transfer.id, { codes: [first] });
     expect(partial).toMatchObject({ status: "in_transit", receivedBy: webHead.name });
@@ -571,7 +571,7 @@ describe("stock transfers with separate approval and dispatch", () => {
     await expect(validateReceiptScan(webHead, transfer.id, { code: first })).rejects.toThrow("already been received");
     await receiveTransfer(webHead, transfer.id, { codes: [first] });
     expect(await StockMovement.countDocuments({ reference: transfer.ref, type: "transfer_receive" })).toBe(1);
-    expect(await getPublishedBySlug("web-receipt")).toMatchObject({ availableQuantity: 1 });
+    expect(await getPublishedBySlug("web-receipt")).toMatchObject({ availableQuantity: 7 });
 
     const completed = await receiveTransfer(webHead, transfer.id, { codes: [second] });
     expect(completed).toMatchObject({
@@ -581,7 +581,7 @@ describe("stock transfers with separate approval and dispatch", () => {
     await expect(receiveTransfer(webHead, transfer.id, { codes: [first, second] })).rejects.toMatchObject({ status: 409 });
     expect(await StockMovement.countDocuments({ reference: transfer.ref, type: "transfer_receive" })).toBe(2);
     expect(await Item.countDocuments({ locationId: webId, status: "in_transit" })).toBe(0);
-    expect(await getPublishedBySlug("web-receipt")).toMatchObject({ availableQuantity: 2 });
+    expect(await getPublishedBySlug("web-receipt")).toMatchObject({ availableQuantity: 7 });
     expect(await getDashboardActivity(webHead, webId)).toMatchObject({
       stock: { available: 2, incoming: 0 }, tasks: { rows: [], monitoring: [] },
     });

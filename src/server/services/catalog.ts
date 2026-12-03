@@ -4,14 +4,15 @@ import { guessCollection, slugify } from "@/lib/storefront/collections";
 import { canPublish, publishChecklist, type ListingContent } from "@/lib/storefront/listing";
 import { catalogQuerySchema, listingSchema } from "@/lib/validation/catalog";
 import { Item } from "@/models/Item";
-import { Location } from "@/models/Location";
 import { Product } from "@/models/Product";
 import { StockMovement } from "@/models/StockMovement";
 import { WebListing } from "@/models/WebListing";
 import { can, type Actor } from "@/server/actor";
+import { availableOnlineStock, onlineStockLocation } from "./onlineStock";
 import { writeAudit } from "./audit";
 import { photosExist } from "./files";
 import { escapeRegex } from "./stock";
+import { awaitingReceiptSummary } from "./transferQueues";
 
 /** Admin side of the website catalog: one WebListing per product. */
 
@@ -76,10 +77,8 @@ type CatalogProduct = ProductLean & {
 
 const productFields = { sku: 1, name: 1, mrp: 1, category: 1, fabric: 1, color: 1, photoIds: 1, createdAt: 1 };
 const productOrder = { createdAt: -1, _id: -1 } as const;
-const availableAt = (locationId: Types.ObjectId) => ({ locationId, status: "available" as const });
-
-async function webLocationId() {
-  const location = await Location.findOne({ code: "WEB", type: "online", active: true }).select("_id").lean();
+async function onlineLocationId() {
+  const location = await onlineStockLocation();
   return location?._id ?? null;
 }
 
@@ -112,11 +111,11 @@ function catalogProducts(q = ""): PipelineStage[] {
   ];
 }
 
-function catalogStock(webId: Types.ObjectId | null): PipelineStage.FacetPipelineStage[] {
-  return webId ? [
+function catalogStock(locationId: Types.ObjectId | null): PipelineStage.FacetPipelineStage[] {
+  return locationId ? [
     { $lookup: {
       from: Item.collection.name, localField: "_id", foreignField: "productId", as: "webStock",
-      pipeline: [{ $match: availableAt(webId) }, { $count: "quantity" }],
+      pipeline: [{ $match: availableOnlineStock(locationId) }, { $count: "quantity" }],
     } },
     { $set: { availableQuantity: { $ifNull: [{ $first: "$webStock.quantity" }, 0] } } },
     { $unset: "webStock" },
@@ -134,7 +133,7 @@ function catalogRow(p: CatalogProduct): CatalogRow {
 
 export async function listCatalog(_actor: Actor, query: unknown): Promise<CatalogList> {
   const { q, status, availability, page, limit } = catalogQuerySchema.parse(query);
-  const stock = catalogStock(await webLocationId());
+  const stock = catalogStock(await onlineLocationId());
   const pageStages: PipelineStage.FacetPipelineStage[] = [{ $sort: productOrder }, { $skip: (page - 1) * limit }, { $limit: limit }];
   if (!q && status === "all" && availability === "all") {
     const [rows, all, statuses] = await Promise.all([
@@ -184,10 +183,10 @@ function defaultsFrom(p: ProductLean): ListingContent {
 }
 
 export async function getListingEditor(_actor: Actor, productId: string): Promise<ListingEditorView> {
-  const [p, webId] = await Promise.all([findProduct(productId), webLocationId()]);
+  const [p, locationId] = await Promise.all([findProduct(productId), onlineLocationId()]);
   const [l, availableQuantity] = await Promise.all([
     WebListing.findOne({ productId: p._id }).lean<ListingLean>(),
-    webId ? Item.countDocuments({ productId: p._id, ...availableAt(webId) }) : 0,
+    locationId ? Item.countDocuments({ productId: p._id, ...availableOnlineStock(locationId) }) : 0,
   ]);
   return {
     product: {
@@ -207,22 +206,59 @@ function missingRequired(content: ListingContent): string {
 }
 
 /**
- * How a WEB receipt affected the website, from the listing as it stands now and the
- * WEB stock just before the receipt:
+ * How a Godown 2 receipt affected the website, based on the listing and the
+ * available stock just before the receipt:
  * - new: no listing yet, so the stock waits for an editor to prepare one;
  * - draft: a listing exists but is not published;
- * - restocked: already live with WEB stock; the storefront counts the new pieces itself;
- * - back_in_stock: live with no sellable WEB stock just before this receipt;
+ * - restocked: already live with available stock;
+ * - back_in_stock: live with no sellable stock just before this receipt;
  * - listed: the listing was published after this stock arrived (it was the onboarding stock).
  */
 export type WebReceiptKind = "new" | "draft" | "restocked" | "back_in_stock" | "listed";
 
 export const RECENT_RECEIPTS = 6;
+const INCOMING_PER_PAGE = 3;
 
-const isWebAvailable = (webId: Types.ObjectId, location: unknown, status: unknown) => String(location) === String(webId) && status === "available";
+/** Incoming Godown 2 pieces can be previewed before they are available to sell. */
+async function incomingOnlineStock(locationId: Types.ObjectId | null, page: number) {
+  const { total, pieces, rows } = locationId
+    ? await awaitingReceiptSummary({ toLocationId: locationId }, INCOMING_PER_PAGE, "newest", (page - 1) * INCOMING_PER_PAGE)
+    : { total: 0, pieces: 0, rows: [] };
+  const pending = rows.map((transfer) => ({ transfer, codes: transfer.items.filter((item) => !item.received).map((item) => item.code) }));
+  const codes = pending.flatMap((row) => row.codes);
+  const items = codes.length ? await Item.find({ code: { $in: codes } }).select("code productId sku").lean() : [];
+  const itemsByCode = new Map(items.map((item) => [item.code, item]));
+  const productIds = [...new Map(items.map((item) => [String(item.productId), item.productId])).values()];
+  const products = productIds.length ? await Product.aggregate<CatalogProduct>([
+    { $match: { _id: { $in: productIds } } }, ...catalogProducts(), ...catalogStock(locationId),
+  ]) : [];
+  const byId = new Map(products.map((product) => [String(product._id), catalogRow(product)]));
 
-async function recentWebReceipts(webId: Types.ObjectId | null) {
-  if (!webId) return [];
+  return {
+    total, pieces, page, pages: Math.max(1, Math.ceil(total / INCOMING_PER_PAGE)),
+    rows: pending.map(({ transfer, codes }) => {
+      const grouped = new Map<string, { sku: string; quantity: number }>();
+      for (const code of codes) {
+        const item = itemsByCode.get(code);
+        const id = item ? String(item.productId) : "";
+        const group = grouped.get(id) ?? { sku: item?.sku ?? "", quantity: 0 };
+        group.quantity += 1;
+        grouped.set(id, group);
+      }
+      return {
+        ref: transfer.ref, from: transfer.from.name, to: transfer.to.name,
+        sentAt: transfer.dispatchedAt ?? transfer.createdAt,
+        sent: transfer.items.length, received: transfer.items.length - codes.length,
+        products: Array.from(grouped, ([id, group]) => ({ id, ...group, catalog: byId.get(id) ?? null })),
+      };
+    }),
+  };
+}
+
+const isAvailableHere = (locationId: Types.ObjectId, location: unknown, status: unknown) => String(location) === String(locationId) && status === "available";
+
+async function recentOnlineStockReceipts(locationId: Types.ObjectId | null) {
+  if (!locationId) return [];
   type Receipt = {
     _id: { productId: Types.ObjectId; reference: string };
     startedAt: Date;
@@ -233,7 +269,7 @@ async function recentWebReceipts(webId: Types.ObjectId | null) {
     available: { n: number }[];
   };
   const receipts = await StockMovement.aggregate<Receipt>([
-    { $match: { type: "transfer_receive", toLocationId: webId, toStatus: "available" } },
+    { $match: { type: { $in: ["transfer_receive", "receive"] }, toLocationId: locationId, toStatus: "available" } },
     { $lookup: {
       from: Item.collection.name, localField: "itemId", foreignField: "_id", as: "piece",
       pipeline: [{ $project: { productId: 1 } }],
@@ -256,24 +292,24 @@ async function recentWebReceipts(webId: Types.ObjectId | null) {
     } },
     { $lookup: {
       from: Item.collection.name, localField: "_id.productId", foreignField: "productId", as: "available",
-      pipeline: [{ $match: availableAt(webId) }, { $count: "n" }],
+      pipeline: [{ $match: availableOnlineStock(locationId) }, { $count: "n" }],
     } },
   ]);
   if (!receipts.length) return [];
 
-  // WEB stock just before each receipt = current count, undoing WEB-available changes since then.
+  // Recover stock just before each receipt by reversing availability changes since then.
   // Uses only the authoritative current count and later ledger rows, so older history is not needed.
   const since = new Date(Math.min(...receipts.map((r) => r.startedAt.getTime())));
   const pieces = await Item.find({ productId: { $in: receipts.map((r) => r._id.productId) } }, { productId: 1 }).lean();
   const productOf = new Map(pieces.map((piece) => [String(piece._id), String(piece.productId)]));
   const changes = await StockMovement.find({
     itemId: { $in: pieces.map((piece) => piece._id) }, createdAt: { $gte: since },
-    $or: [{ toLocationId: webId }, { fromLocationId: webId }],
+    $or: [{ toLocationId: locationId }, { fromLocationId: locationId }],
   }, { itemId: 1, createdAt: 1, fromLocationId: 1, toLocationId: 1, fromStatus: 1, toStatus: 1 }).lean();
   const stockBefore = (productId: string, at: Date, now: number) => changes.reduce((n, m) => {
     if (productOf.get(String(m.itemId)) !== productId || m.createdAt < at) return n;
-    const was = isWebAvailable(webId, m.fromLocationId, m.fromStatus);
-    const is = isWebAvailable(webId, m.toLocationId, m.toStatus);
+    const was = isAvailableHere(locationId, m.fromLocationId, m.fromStatus);
+    const is = isAvailableHere(locationId, m.toLocationId, m.toStatus);
     return n - (is && !was ? 1 : 0) + (was && !is ? 1 : 0);
   }, now);
 
@@ -327,36 +363,40 @@ async function listingQuality() {
   return row ? { live: row.live, fewPhotos: row.fewPhotos, noShort: row.noShort, noSearch: row.noSearch } : { live: 0, fewPhotos: 0, noShort: 0, noSearch: 0 };
 }
 
-export async function getCatalogWorkspace(actor: Actor) {
+export async function getCatalogWorkspace(actor: Actor, incomingPage?: string) {
   if (!can(actor, "catalog.view")) throw new AppError("You don't have permission to view the catalog", 403);
-  const webId = await webLocationId();
+  const locationId = await onlineLocationId();
+  const parsedPage = catalogQuerySchema.shape.page.safeParse(incomingPage);
+  const page = parsedPage.success ? parsedPage.data : 1;
   const preview = (match: Record<string, unknown>) => [{ $match: match }, { $sort: productOrder }, { $limit: 3 }];
   type WorkspaceFacet = {
     counts: { _id: { status: CatalogStatus; hasStock: boolean }; count: number }[];
     ready: CatalogProduct[];
     drafts: CatalogProduct[];
   };
-  const [[result], receipts, quality] = await Promise.all([
+  const [[result], receipts, quality, incoming] = await Promise.all([
     Product.aggregate<WorkspaceFacet>([
       ...catalogProducts(),
-      ...catalogStock(webId),
+      ...catalogStock(locationId),
       { $facet: {
         counts: [{ $group: { _id: { status: "$status", hasStock: { $gt: ["$availableQuantity", 0] } }, count: { $sum: 1 } } }],
         ready: preview({ status: "unlisted", availableQuantity: { $gt: 0 } }),
         drafts: preview({ status: "draft" }),
       } },
     ]),
-    recentWebReceipts(webId),
+    recentOnlineStockReceipts(locationId),
     listingQuality(),
+    incomingOnlineStock(locationId, page),
   ]);
   const count = (status: CatalogStatus, hasStock?: boolean) => result.counts
     .filter(({ _id }) => _id.status === status && (hasStock === undefined || _id.hasStock === hasStock))
     .reduce((n, row) => n + row.count, 0);
   // "live" counts every published listing, including those currently out of stock.
-  // Out-of-stock listings are not content work: the storefront shows them again when WEB stock arrives.
+  // The storefront picks up newly received available stock for existing listings.
   return {
     summary: { live: count("published"), ready: count("unlisted", true), drafts: count("draft"), outOfStock: count("published", false) },
     tasks: [...result.ready, ...result.drafts].map(catalogTask),
+    incoming,
     receipts,
     quality,
   };

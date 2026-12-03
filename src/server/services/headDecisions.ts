@@ -67,7 +67,8 @@ export async function transferDecisions(actor: Actor, locationId?: string) {
   const tasks = await listTransferTasks(actor, locationId, QUEUE_LIMIT);
   const views = new Map([...tasks.rows, ...tasks.monitoring].map((row) => [row.transfer.id, row.transfer]));
   const byStatus = (status: TransferView["status"]) => tasks.rows.filter((row) => row.transfer.status === status);
-  const requests = byStatus("requested").map((row) => request(row.transfer)).sort(oldestFirst);
+  // The transfer task list already orders requests newest first.
+  const requests = byStatus("requested").map((row) => request(row.transfer));
   const missingRows = byStatus("received").map((row) => missing(row.transfer)).sort(oldestFirst);
   const receiving = [...byStatus("in_transit").map((row) => receipt(row, true)), ...tasks.monitoring.map((row) => receipt(row, false))].sort(oldestFirst);
   return {

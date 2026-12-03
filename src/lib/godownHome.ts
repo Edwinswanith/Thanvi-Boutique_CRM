@@ -1,3 +1,5 @@
+import type { FulfilmentQueue } from "@/lib/onlineOrders";
+
 /**
  * Godown distribution Home: shapes and pure rules shared by the service and the
  * client (no Mongoose imports). Every number shown comes from the server.
@@ -47,6 +49,7 @@ export interface GodownHomeData {
   arriving: GodownLane | null;
   requests: GodownLane | null;
   direct: GodownLane | null;
+  onlineOrders?: FulfilmentQueue;
   /** Shops and website, for the picture of where stock goes, with transfers waiting to go to each. */
   destinations: (GodownPlace & { sending: number })[];
 }
@@ -95,8 +98,10 @@ export function outgoingCount(home: GodownHomeData): number {
 export function godownSummary(home: GodownHomeData): string {
   const incoming = home.incoming ?? 0;
   const out = outgoingCount(home);
+  const orders = home.onlineOrders?.total ?? 0;
   const parts = [
     incoming > 0 ? `${plural(incoming, "piece")} arriving` : "",
+    orders > 0 ? `${plural(orders, "online order")} to fulfil` : "",
     out > 0 ? `${plural(out, "transfer")} to send` : "",
   ].filter(Boolean);
   const where = home.location?.name ?? "your godown";

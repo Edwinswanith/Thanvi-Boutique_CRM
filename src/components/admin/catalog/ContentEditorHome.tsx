@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/admin/PageHeader";
+import { StatusBadge } from "@/components/admin/ui";
 import { formatINR } from "@/lib/money";
 import type { CatalogStatus, CatalogWorkspace, WebReceiptKind } from "@/server/services/catalog";
-import { CatalogStatusBadge, webQuantity } from "./CatalogStatus";
+import { CatalogHomeRefresh } from "./CatalogHomeRefresh";
+import { CatalogStatusBadge, onlineQuantity } from "./CatalogStatus";
 
 const catalog = "/admin/catalog";
 const live = "/admin/catalog?status=published";
@@ -18,6 +20,7 @@ const receiptTime = new Intl.DateTimeFormat("en-IN", {
 
 type Task = CatalogWorkspace["tasks"][number];
 type Receipt = CatalogWorkspace["receipts"][number];
+type Incoming = CatalogWorkspace["incoming"];
 type Summary = CatalogWorkspace["summary"];
 
 /** Task groups in the order the editor should work through them. */
@@ -26,7 +29,7 @@ const GROUPS: { status: CatalogStatus; title: string; count: keyof Summary; href
   { status: "draft", title: "Unpublished drafts", count: "drafts", href: drafts },
 ];
 
-/** What happened to the website for each kind of WEB receipt. Manual work in gold, automatic updates in green. */
+/** How the Godown 2 receipt affected the listing. */
 const RECEIPT_KIND: Record<WebReceiptKind, { label: string; message: string; style: string; manual: boolean }> = {
   new: { label: "New product", message: "Stock received. Prepare the website listing before publishing.", style: "border-gold/50 bg-gold-wash text-ink", manual: true },
   draft: { label: "Draft listing", message: "Stock received. Continue preparing the existing listing.", style: "border-gold/50 bg-gold-wash text-ink", manual: true },
@@ -45,7 +48,7 @@ function headline(summary: Summary) {
   const waiting = summary.ready + summary.drafts;
   return waiting
     ? `${plural(waiting, "product")} ${waiting === 1 ? "needs" : "need"} you: ${parts.join(", ")}.`
-    : "You're up to date. Live listings update their stock by themselves.";
+    : "Your listings are up to date.";
 }
 
 /** Optional publish-checklist items still missing on live listings. */
@@ -76,13 +79,13 @@ function ListingQuality({ quality }: { quality: CatalogWorkspace["quality"] }) {
   );
 }
 
-export function ContentEditorHome({ summary, tasks, receipts, quality }: CatalogWorkspace) {
+export function ContentEditorHome({ summary, tasks, receipts, quality, incoming }: CatalogWorkspace) {
   const inStock = summary.live - summary.outOfStock;
   const cards = [
     { label: "Published products", value: summary.live, hint: `Visible to customers${summary.outOfStock ? ` · ${inStock} in stock, ${summary.outOfStock} out of stock` : ""}`, href: live, tone: "neutral" },
-    { label: "New products to prepare", value: summary.ready, hint: "WEB stock received, no website listing yet", href: ready, tone: "act" },
+    { label: "New products to prepare", value: summary.ready, hint: "Stock received at Godown 2, listing to prepare", href: ready, tone: "act" },
     { label: "Unpublished drafts", value: summary.drafts, hint: "Listing started, not published", href: drafts, tone: "act" },
-    { label: "Out of stock", value: summary.outOfStock, hint: "Published, no WEB stock available", href: outOfStock, tone: "warn" },
+    { label: "Out of stock", value: summary.outOfStock, hint: "Published, sold out at Godown 2", href: outOfStock, tone: "warn" },
   ] as const;
   const groups = GROUPS.map((group) => ({ ...group, total: summary[group.count], items: tasks.filter((t) => t.status === group.status) }))
     .filter((group) => group.items.length > 0);
@@ -90,6 +93,7 @@ export function ContentEditorHome({ summary, tasks, receipts, quality }: Catalog
 
   return (
     <>
+      <CatalogHomeRefresh />
       <PageHeader title="Website catalog" description={headline(summary)}
         actions={(
           <div className="flex flex-wrap gap-2">
@@ -120,6 +124,8 @@ export function ContentEditorHome({ summary, tasks, receipts, quality }: Catalog
         </dl>
       </section>
 
+      <IncomingStock incoming={incoming} />
+
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(19rem,1fr)]">
         <section aria-labelledby="catalog-tasks">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -129,7 +135,7 @@ export function ContentEditorHome({ summary, tasks, receipts, quality }: Catalog
           {groups.length === 0 ? (
             <p className="panel px-5 py-4 text-sm text-ink-soft">
               <span className="mr-2 rounded bg-leaf-wash px-2 py-0.5 text-xs font-semibold text-leaf">All clear</span>
-              No new products or drafts. A new product appears here as soon as its stock reaches the website.
+              New products appear here once Godown 2 receives the stock.
             </p>
           ) : (
             <div className="space-y-5">
@@ -150,23 +156,95 @@ export function ContentEditorHome({ summary, tasks, receipts, quality }: Catalog
         </section>
 
         <aside aria-labelledby="catalog-stock-updates">
-          <div className="mb-3">
-            <h2 id="catalog-stock-updates" className="display text-xl">Recent inventory updates</h2>
-            <p className="text-sm text-ink-soft">Stock received at the WEB location. Quantities are read-only here.</p>
-            {receipts.some((receipt) => !RECEIPT_KIND[receipt.kind].manual) && (
-              <p className="mt-2 rounded-lg bg-leaf-wash px-3 py-2 text-xs font-semibold text-leaf">✓ Published products update their stock by themselves. Only gold rows need you.</p>
-            )}
-          </div>
+          <h2 id="catalog-stock-updates" className="display mb-3 text-xl">Recently received at Godown 2</h2>
           {receipts.length === 0 ? (
-            <p className="panel px-5 py-5 text-sm text-ink-soft">Confirmed WEB stock receipts will appear here.</p>
+            <p className="panel px-5 py-5 text-sm text-ink-soft">Confirmed Godown 2 receipts will appear here.</p>
           ) : (
-            <ul className="panel divide-y divide-line" aria-label="Recent inventory updates">
+            <ul className="panel divide-y divide-line" aria-labelledby="catalog-stock-updates">
               {receipts.map((receipt) => <ReceiptRow key={receipt.productId + (receipt.reference ?? "")} receipt={receipt} />)}
             </ul>
           )}
         </aside>
       </div>
     </>
+  );
+}
+
+const incomingHref = (page: number) => `/admin?incomingPage=${page}#catalog-incoming`;
+const incomingLinkStyle = `text-sm ${linkStyle} after:absolute after:inset-0 after:z-10 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-gold`;
+
+function IncomingStock({ incoming }: { incoming: Incoming }) {
+  const { total, pieces, page, pages, rows } = incoming;
+  return (
+    <section id="catalog-incoming" aria-labelledby="catalog-incoming-title" className="panel mb-8 scroll-mt-4 overflow-hidden">
+      <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-4 sm:px-5">
+        <h2 id="catalog-incoming-title" className="display text-xl">Incoming to Godown 2</h2>
+        {total > 0 && <p className="text-sm font-semibold">{plural(pieces, "piece")} on the way</p>}
+      </header>
+      {!rows.length ? (
+        <p className="border-t border-line px-4 py-3 text-sm text-ink-soft sm:px-5">
+          {total ? <Link href={incomingHref(1)} className={linkStyle}>Show the latest transfers</Link> : "Stock on the way to Godown 2 will appear here."}
+        </p>
+      ) : (
+        <ul className="divide-y divide-line border-t border-line" aria-label="Incoming transfers">
+          {rows.map((transfer) => (
+            <li key={transfer.ref} className="relative">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-gold-wash/40 px-4 py-3 sm:px-5">
+                <div>
+                  <h3 className="font-semibold">{transfer.from} <span aria-hidden="true">→</span><span className="sr-only">to</span> {transfer.to}</h3>
+                  <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-ink-soft">
+                    <span className="code">{transfer.ref}</span>
+                    <time dateTime={transfer.sentAt}>Sent {receiptTime.format(new Date(transfer.sentAt))}</time>
+                  </p>
+                </div>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-soft">
+                  <StatusBadge status="in_transit" label="In transit" />
+                  {transfer.received} of {transfer.sent} received
+                </span>
+              </div>
+              <ul className="divide-y divide-line" aria-label={`Products in ${transfer.ref}`}>
+                {transfer.products.map(({ id, sku, quantity, catalog: product }) => (
+                  <li key={id} className={`grid grid-cols-2 items-center gap-x-4 gap-y-3 px-4 py-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(7rem,0.5fr)_minmax(0,1fr)] sm:px-5 ${transfer.products.length > 1 ? "relative" : ""}`}>
+                    <div className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1">
+                      <Thumb photoId={product?.coverPhotoId ?? null} className="h-14 w-11" />
+                      <div className="min-w-0 break-words">
+                        {product
+                          ? <Link href={listingHref(product.productId)} className={incomingLinkStyle}>{product.name}</Link>
+                          : <p className="text-sm font-semibold">Product details unavailable</p>}
+                        {sku && <p className="code mt-0.5 text-xs text-ink-soft">{sku}</p>}
+                      </div>
+                    </div>
+                    <p className="text-sm font-semibold">{plural(quantity, "piece")} on the way</p>
+                    {product && (
+                      <div className="min-w-0 text-xs">
+                        <p className="mb-1 text-ink-soft">Website now</p>
+                        <CatalogStatusBadge status={product.status} />
+                        <p className="mt-1 text-ink-soft">
+                          {product.status === "published"
+                            ? (product.availableQuantity ? `${plural(product.availableQuantity, "piece")} available to buy` : "Sold out")
+                            : onlineQuantity(product.availableQuantity)}
+                        </p>
+                        {product.status === "published" && product.slug && (
+                          <Link href={shopHref(product.slug)} target="_blank" rel="noopener" className={"relative z-20 mt-1 inline-block " + linkStyle}
+                            aria-label={`View ${product.name} on website`}>View on website</Link>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
+      {rows.length > 0 && pages > 1 && (
+        <nav aria-label="Incoming transfer pages" className="flex flex-wrap items-center gap-4 border-t border-line px-4 py-3 text-sm sm:px-5">
+          {page > 1 && <Link href={incomingHref(page - 1)} className={linkStyle}>Newer transfers</Link>}
+          <span className="text-ink-soft">Page {page} of {pages}</span>
+          {page < pages && <Link href={incomingHref(page + 1)} className={linkStyle}>Older transfers</Link>}
+        </nav>
+      )}
+    </section>
   );
 }
 
@@ -190,7 +268,7 @@ function TaskCard({ task }: { task: Task }) {
         <div className="min-w-0">
           <p className="break-words font-semibold leading-snug">{task.name}</p>
           <p className="mt-1 text-sm text-ink-soft"><span className="code">{task.sku}</span><span aria-hidden className="mx-1.5">·</span>MRP <span className="code">{formatINR(task.mrp)}</span></p>
-          <p className={"mt-1 text-sm " + (inStock ? "text-leaf" : "text-madder")}>{webQuantity(task.availableQuantity)}</p>
+          <p className={"mt-1 text-sm " + (inStock ? "text-leaf" : "text-madder")}>{onlineQuantity(task.availableQuantity)}</p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <CatalogStatusBadge status={task.status} />
             <span className="text-xs text-ink-soft">{task.detail}</span>
@@ -216,7 +294,7 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
         </div>
         <p className="mt-0.5 text-xs text-ink-soft">
           <span className="code">{receipt.sku}</span> · +{receipt.quantity} {receipt.quantity === 1 ? "piece" : "pieces"} received
-          {" "}· <span className="code">{receipt.availableQuantity}</span> available at WEB
+          {" "}· <span className="code">{receipt.availableQuantity}</span> available at Godown 2
         </p>
         <p className="mt-0.5 text-xs text-ink-soft">
           {receipt.reference && <><span className="code">{receipt.reference}</span> · </>}

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { godownSummary, nextGodownAction, outgoingCount, piecesOnTheWay, type GodownHomeData } from "@/lib/godownHome";
 import { api } from "@/lib/http";
+import { ONLINE_ORDERS_HREF } from "@/lib/onlineOrders";
+import { FulfilmentRows } from "@/components/admin/orders/FulfilmentRows";
 import { GodownCard } from "./GodownCards";
 import { GodownScene } from "./GodownScene";
 
@@ -93,7 +95,7 @@ export function GodownHome({ initial, locationId, links, greeting, roleName }: P
         outgoing={outgoing} destinations={home.destinations} next={next} links={links}
       />
       <p className="gd-sum">
-        {home.available !== null && <span>{plural(home.available, "piece")} in {homeName}</span>}
+        {home.available !== null && <span>{plural(home.available, "piece")} available in {homeName}</span>}
         <span>{incoming ? plural(incoming, "piece") + " arriving" : "Nothing arriving"}</span>
         <span>{plural(outgoing, "transfer")} to send</span>
       </p>
@@ -109,6 +111,20 @@ export function GodownHome({ initial, locationId, links, greeting, roleName }: P
         {links.count && <Link href={links.count} className="btn btn-ghost bg-card py-3">Count stock</Link>}
       </div>
 
+      {home.onlineOrders && (
+        <section aria-labelledby="godown-online-orders" className="panel mb-5 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-4 sm:px-5">
+            <div>
+              <h2 id="godown-online-orders" className="display text-xl">Online orders</h2>
+              <p className="mt-1 text-sm text-ink-soft">{home.onlineOrders.total
+                ? `${plural(home.onlineOrders.total, "order")} to pick, pack or ship`
+                : "New website orders will appear here."}</p>
+            </div>
+            <Link href={ONLINE_ORDERS_HREF} className={`btn ${home.onlineOrders.total ? "btn-primary" : "btn-ghost"}`}>View online orders</Link>
+          </div>
+          <FulfilmentRows rows={home.onlineOrders.rows} />
+        </section>
+      )}
       <div className={`grid items-start gap-4 ${cards.length === 3 ? "lg:grid-cols-3" : cards.length === 2 ? "lg:grid-cols-2" : ""}`}>
         {cards.map((lane) => <GodownCard key={lane} lane={lane} data={home[lane]!} next={next} href={href[lane]} />)}
       </div>

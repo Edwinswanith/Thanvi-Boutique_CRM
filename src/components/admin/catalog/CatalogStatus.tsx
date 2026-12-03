@@ -11,6 +11,6 @@ export function CatalogStatusBadge({ status }: { status: CatalogStatus }) {
   return <span className={`inline-block rounded px-2 py-0.5 text-[11px] font-semibold ${colour}`}>{label}</span>;
 }
 
-export function webQuantity(quantity: number) {
-  return `${quantity} ${quantity === 1 ? "piece" : "pieces"} available at WEB`;
+export function onlineQuantity(quantity: number) {
+  return `${quantity} ${quantity === 1 ? "piece" : "pieces"} available at Godown 2`;
 }

@@ -12,7 +12,7 @@ const transfer = (ref: string, patch: Partial<ReceivingTransfer> = {}): Receivin
 });
 const home = (patch: Partial<ReceivingHomeData> = {}): ReceivingHomeData => ({
   generatedAt: new Date(NOW).toISOString(), location: place("Godown 1"), nextStop: place("Godown 2"), available: 55, receipts: [],
-  unshelved: { total: 0, products: [] }, send: { total: 0, rows: [] }, onTheWay: { total: 0, rows: [] }, incoming: { total: 0, rows: [] }, ...patch,
+  unshelved: { total: 0, products: [] }, send: { total: 0, rows: [] }, onTheWay: { total: 0, pieces: 0, rows: [] }, incoming: { total: 0, rows: [] }, ...patch,
 });
 const receipt = (ref: string, pieces: number) => ({ ref, product: "Kanchi Silk", vendor: "Weavers", pieces, at: ago(0.1) });
 
@@ -25,9 +25,12 @@ describe("Godown 1 Home rules", () => {
   });
 
   it("counts pieces received today and pieces still on the road", () => {
-    const data = home({ receipts: [receipt("GRN-1", 8), receipt("GRN-2", 6)], onTheWay: { total: 2, rows: [transfer("TR-1", { pieces: 10, received: 7 }), transfer("TR-2", { pieces: 12 })] } });
+    const data = home({
+      receipts: [receipt("GRN-1", 8), receipt("GRN-2", 6)],
+      onTheWay: { total: 4, pieces: 17, rows: [transfer("TR-1", { pieces: 10, received: 7 }), transfer("TR-2", { pieces: 12 })] },
+    });
     expect(receiptPieces(data)).toBe(14);
-    expect(piecesOnTheWay(data)).toBe(15);
+    expect(piecesOnTheWay(data)).toBe(17);
   });
 
   it("writes one plain summary line", () => {

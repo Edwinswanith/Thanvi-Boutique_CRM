@@ -97,7 +97,7 @@ async function orders(actor: Actor, locationId?: string) {
 
 /**
  * Read-only Manager Head Home: every location as a tile, transfers that are
- * late or stuck, the decisions waiting (oldest first), sales and website orders.
+ * late or stuck, pending decisions, sales and website orders.
  * Uses the same permission and location rules as the pages it links to.
  */
 export async function getHeadHome(actor: Actor, locationId?: string, now = new Date()): Promise<HeadHomeData> {

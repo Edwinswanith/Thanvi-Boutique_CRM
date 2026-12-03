@@ -7,6 +7,7 @@ import { Empty, istTime, Pill, Row, WorkCard } from "@/components/admin/receivin
 import { api } from "@/lib/http";
 import { formatINR } from "@/lib/money";
 import { currentStep, plural, REQUEST_STEPS, salesChange, shopStart, shopSummary, STEP_NOTE, type ShopHomeData, type ShopTransfer } from "@/lib/shopHome";
+import { formatStepTime } from "@/lib/transferTimeline";
 import { ShopScene } from "./ShopScene";
 
 const REFRESH_MS = 10_000;
@@ -134,7 +135,7 @@ export function ShopHome({ initial, locationId, links, greeting, roleName }: Pro
 
       <Packed items={[
         ...(home.incoming ? [{ key: "receive", weight: 1.5 + Math.max(1, Math.min(3, home.incoming.rows.length)), node: (
-          <WorkCard id="sm-receive" title="Receive stock" what="Stock sent to this shop. Open it and scan each piece in." count={home.incoming.total}
+          <WorkCard id="sm-receive" title="Receive stock" what="Latest dispatches first. Open a transfer to scan each piece." count={home.incoming.total}
             icon={ICONS.receive} tint="bg-ink/5 text-ink" start={start === "receive"} footer={{ href: links.incoming, label: "Incoming transfers", primary: start === "receive" }}>
             {home.incoming.rows.length ? (
               <ul className="divide-y divide-line border-t border-line">
@@ -142,7 +143,7 @@ export function ShopHome({ initial, locationId, links, greeting, roleName }: Pro
                   <Row key={row.id} href={"/admin/transfers/" + row.id} title={`${row.from.name} → ${name}`} right={`${row.pieces} pcs`}>
                     <span className="code">{row.ref}</span>
                     {row.received ? <Pill tone="wait">{row.received} of {row.pieces} scanned</Pill> : <Pill tone="transit">In transit</Pill>}
-                    <span>Sent {when(row.since, now)}</span>
+                    <time dateTime={row.since} title={`Sent ${formatStepTime(row.since)} IST`}>Sent {when(row.since, now)}</time>
                   </Row>
                 ))}
               </ul>

@@ -6,6 +6,7 @@ import { checkoutQuoteSchema, type CheckoutQuote, type CheckoutQuoteInput } from
 import { Location } from "@/models/Location";
 import { Product } from "@/models/Product";
 import { WebListing } from "@/models/WebListing";
+import { onlineAvailableCounts, onlineStockLocation } from "./onlineStock";
 import { activeTaxRules, getInvoiceSettings } from "./taxSettings";
 
 export async function shopProducts(lines: CheckoutQuoteInput["lines"], session?: ClientSession) {
@@ -35,7 +36,7 @@ export async function shopTaxSettings() {
     throw new AppError("Test shipping configuration is invalid.", 503);
   }
   const seller = { name: invoice.legalName, gstin: web.gstin || invoice.gstin, address: [web.address, web.city].filter(Boolean).join(", ") || invoice.address };
-  return { invoice, rules, shipping, shippingRate, seller };
+  return { invoice, rules, shipping, shippingRate, seller, webId: web._id };
 }
 
 export function priceShopOrder(products: Awaited<ReturnType<typeof shopProducts>>, state: string, settings: Awaited<ReturnType<typeof shopTaxSettings>>) {
@@ -65,6 +66,15 @@ export function priceShopOrder(products: Awaited<ReturnType<typeof shopProducts>
 
 export async function quoteShopOrder(input: unknown): Promise<CheckoutQuote> {
   const data = checkoutQuoteSchema.parse(input);
-  const [products, settings] = await Promise.all([shopProducts(data.lines), shopTaxSettings()]);
+  const [products, settings, location] = await Promise.all([shopProducts(data.lines), shopTaxSettings(), onlineStockLocation()]);
+  if (!location) throw new AppError("Online stock is currently unavailable.", 409);
+  const available = await onlineAvailableCounts(location._id, products.map(({ product }) => product._id));
+  for (const { listing, product, quantity } of products) {
+    assertShopQuantity(listing.title, quantity, available.get(String(product._id)) ?? 0);
+  }
   return priceShopOrder(products, data.customer.state, settings).breakdown;
+}
+
+export function assertShopQuantity(title: string, requested: number, available: number): void {
+  if (requested > available) throw new AppError(`Only ${available} piece(s) of ${title} available. Review your bag.`, 409);
 }

@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import mongoose from "mongoose";
 import { AppError } from "@/lib/api";
+import { OPEN_FULFILMENT_STAGES } from "@/lib/onlineOrders";
 import { checkoutSchema, type CheckoutQuote, type CheckoutResult } from "@/lib/storefront/checkout";
 import { Item } from "@/models/Item";
 import { Location } from "@/models/Location";
@@ -9,8 +10,9 @@ import { ShopCart } from "@/models/ShopCart";
 import type { Actor } from "@/server/actor";
 import { locationFilter } from "@/server/scope";
 import { writeAudit } from "./audit";
-import { priceShopOrder, shopProducts, shopTaxSettings } from "./shopPricing";
-import { transitionItem } from "./stockLedger";
+import { availableOnlineStock, onlineStockLocation } from "./onlineStock";
+import { assertShopQuantity, priceShopOrder, shopProducts, shopTaxSettings } from "./shopPricing";
+import { transitionItems } from "./stockLedger";
 
 export function testCheckoutEnabled(): boolean {
   return process.env.NODE_ENV === "development" || process.env.ENABLE_TEST_CHECKOUT === "true";
@@ -52,8 +54,9 @@ export async function placeTestOrder(input: unknown, cartId?: string): Promise<C
     return await session.withTransaction(async () => {
       const existing = await Order.findById(requestId).session(session).lean();
       if (existing) return resultFor(existing);
-      const location = await Location.findOne({ code: "WEB", type: "online", active: true }).session(session).lean();
-      if (!location) throw new AppError("Online stock is currently unavailable.", 409);
+      const location = await onlineStockLocation(session);
+      const channel = await Location.exists({ _id: settings.webId, type: "online", active: true }).session(session);
+      if (!location || !channel) throw new AppError("Online stock is currently unavailable.", 409);
       const products = await shopProducts(data.lines, session);
       const pricing = priceShopOrder(products, data.customer.state, settings);
       if (expectedTotal !== undefined && pricing.breakdown.total !== expectedTotal) {
@@ -62,21 +65,20 @@ export async function placeTestOrder(input: unknown, cartId?: string): Promise<C
       const number = `WEB-${requestId.toUpperCase()}`;
       const lines = [];
       for (const [index, { listing, product, quantity }] of products.entries()) {
-        const pieces = await Item.find({ productId: product._id, locationId: location._id, status: "available" })
-          .sort({ _id: 1 }).limit(quantity).session(session).lean();
-        if (pieces.length !== quantity) throw new AppError(`Only ${pieces.length} piece(s) of ${listing.title} available. Review your bag.`, 409);
-        for (const piece of pieces) {
-          await transitionItem({ id: null, name: "Website checkout" }, {
-            code: piece.code,
-            expect: { status: "available", locationId: location._id },
-            set: { status: "sold", orderId: requestId, binId: null },
-            movement: { type: "sale", reference: number, note: "Test storefront order" },
-          }, session);
-        }
+        const stock = availableOnlineStock(location._id);
+        const pieces = await Item.find({ productId: product._id, ...stock })
+          .select("code status binId locationId").sort({ _id: 1 }).limit(quantity).session(session).lean();
+        assertShopQuantity(listing.title, quantity, pieces.length);
+        await transitionItems({ id: null, name: "Website checkout" }, pieces, {
+          expect: stock,
+          set: { status: "reserved", orderId: requestId },
+          movement: { type: "reserve", reference: number, note: "Website order" },
+        }, session);
         lines.push({ productId: product._id, slug: listing.slug, title: listing.title, quantity, unitPrice: product.mrp, itemIds: pieces.map((piece) => piece._id), ...pricing.itemLines[index] });
       }
       const [order] = await Order.create([{
-        _id: requestId, requestHash, number, locationId: location._id, customer: data.customer, lines,
+        _id: requestId, requestHash, number, locationId: channel._id, customer: data.customer, lines,
+        fulfilment: { locationId: location._id, stage: "ready_to_pick" },
         total: pricing.breakdown.total, breakdown: pricing.breakdown, invoiceSeller: pricing.seller, shippingGstRate: pricing.shippingRate,
         paymentMethod: data.paymentMethod, paymentStatus: data.paymentMethod === "dummy" ? "test_paid" : "pending",
       }], { session });
@@ -106,6 +108,10 @@ export async function cancelTestOrder(actor: Actor, id: string): Promise<void> {
       const order = await Order.findOne({ _id: id, test: true, ...locationFilter(actor) }).session(session).lean();
       if (!order) throw new AppError("Test order not found.", 404);
       if (order.status === "cancelled") return;
+      const fulfilment = order.fulfilment;
+      if (fulfilment && !OPEN_FULFILMENT_STAGES.some((stage) => stage === fulfilment.stage)) {
+        throw new AppError("This order has already been dispatched.", 409);
+      }
 
       const updated = await Order.updateOne({ _id: id, status: "confirmed" }, {
         $set: { status: "cancelled", cancelledAt: new Date() },
@@ -115,14 +121,11 @@ export async function cancelTestOrder(actor: Actor, id: string): Promise<void> {
       const ids = order.lines.flatMap((line) => line.itemIds);
       const pieces = await Item.find({ _id: { $in: ids }, orderId: id }).session(session).lean();
       if (!ids.length || pieces.length !== ids.length) throw new AppError("The order's stock records could not be matched.", 409);
-      for (const piece of pieces) {
-        await transitionItem(actor, {
-          code: piece.code,
-          expect: { status: "sold", locationId: order.locationId, orderId: id },
-          set: { status: "available", orderId: null },
-          movement: { type: "release", reference: order.number, note: "Test order cancelled" },
-        }, session);
-      }
+      await transitionItems(actor, pieces, {
+        expect: { status: fulfilment ? "reserved" : "sold", locationId: fulfilment?.locationId ?? order.locationId, orderId: id },
+        set: { status: "available", orderId: null },
+        movement: { type: "release", reference: order.number, note: "Test order cancelled" },
+      }, session);
       await writeAudit(actor, {
         action: "order.cancel", entity: "order", entityId: id, reference: order.number,
         before: { status: order.status }, after: { status: "cancelled", piecesRestored: pieces.length },

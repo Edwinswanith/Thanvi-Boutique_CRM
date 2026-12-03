@@ -1,10 +1,12 @@
 import type { QueryFilter } from "mongoose";
 import { UNHELD_REQUEST, type GodownHomeData, type GodownLane, type GodownTask } from "@/lib/godownHome";
+import { canFulfilOnlineOrders, ONLINE_STOCK_CODE } from "@/lib/onlineOrders";
 import { Location } from "@/models/Location";
 import { Transfer, type TransferDoc } from "@/models/Transfer";
 import { can, type Actor } from "@/server/actor";
 import { assertLocation, locationFilter, oid } from "@/server/scope";
 import { myLocations } from "./myLocations";
+import { getOnlineOrderQueue } from "./orderFulfilment";
 import { dashboardStock } from "./stock";
 import { awaitingReceipt } from "./transferQueues";
 import { transferScope, transferViews, type TransferView } from "./transfers";
@@ -75,12 +77,15 @@ export async function getGodownHome(actor: Actor, locationId?: string): Promise<
   const at = locationId ? oid(locationId, "location") : null;
   const scoped = [transferScope(actor)];
   const canView = can(actor, "transfers.view");
-  const [location, stock, incoming, leaving, places] = await Promise.all([
-    homeLocation(actor, locationId),
+  const selected = homeLocation(actor, locationId);
+  const [location, stock, incoming, leaving, places, onlineOrders] = await Promise.all([
+    selected,
     can(actor, "inventory.view") ? dashboardStock(actor, locationId) : null,
     canView && can(actor, "transfers.receive") ? arriving(actor, scoped, at ? { toLocationId: at } : {}) : null,
     canView && can(actor, "transfers.dispatch") ? outgoing(actor, scoped, at ? { fromLocationId: at } : {}) : null,
     Location.find({ active: true }).select("code name type").sort({ type: -1, code: 1 }).lean(),
+    selected.then((place) => place?.code === ONLINE_STOCK_CODE && canFulfilOnlineOrders(actor)
+      ? getOnlineOrderQueue(actor, { limit: GODOWN_HOME_ROWS }) : undefined),
   ]);
   const sending = new Map<string, number>();
   for (const transfer of leaving ?? []) sending.set(transfer.to.id, (sending.get(transfer.to.id) ?? 0) + 1);
@@ -91,6 +96,7 @@ export async function getGodownHome(actor: Actor, locationId?: string): Promise<
     arriving: incoming,
     requests: leaving ? lane(leaving.filter((transfer) => !transfer.direct)) : null,
     direct: leaving ? lane(leaving.filter((transfer) => transfer.direct)) : null,
+    ...(onlineOrders ? { onlineOrders } : {}),
     // Shops and the website always; another godown only while stock is going there.
     destinations: places
       .map((doc) => ({ id: String(doc._id), code: doc.code, name: doc.name, type: doc.type, sending: sending.get(String(doc._id)) ?? 0 }))

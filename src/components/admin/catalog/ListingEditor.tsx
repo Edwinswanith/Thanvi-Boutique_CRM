@@ -6,7 +6,7 @@ import { api } from "@/lib/http";
 import { COLLECTIONS, formatPrice, slugify } from "@/lib/storefront/collections";
 import { LIMITS, SEO_IDEAL, type ListingContent } from "@/lib/storefront/listing";
 import type { ListingEditorView } from "@/server/services/catalog";
-import { webQuantity } from "./CatalogStatus";
+import { onlineQuantity } from "./CatalogStatus";
 import { HighlightsField, Section, TextField } from "./fields";
 import { PhotoManager } from "./PhotoManager";
 import { PublishPanel } from "./PublishPanel";
@@ -96,7 +96,7 @@ export function ListingEditor({ initial, canEdit, canApprove }: ListingEditorPro
             {[
               ["Product name", view.product.name], ["SKU", view.product.sku], ["MRP", formatPrice(view.product.mrp)],
               ["Category", view.product.category], ["Fabric", view.product.fabric], ["Colour from inventory", view.product.colour],
-              ["WEB stock", webQuantity(view.product.availableQuantity)],
+              ["Godown 2 stock", onlineQuantity(view.product.availableQuantity)],
             ].filter(([, value]) => value).map(([label, value]) => (
               <div key={label} className="min-w-0">
                 <dt className="text-xs text-ink-soft">{label}</dt>

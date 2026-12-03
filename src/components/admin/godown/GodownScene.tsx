@@ -140,7 +140,7 @@ export function GodownScene({ homeName, sources, available, incoming, outgoing, 
       </div>
 
       <Link href={links.inventory} className="gd-cell gd-home" aria-label={`${available ?? 0} pieces available at ${homeName}`}>
-        {available !== null && <span className="gd-bubble gd-bubble-dark"><b className="code"><Count value={available} /></b> pieces in {code}</span>}
+        {available !== null && <span className="gd-bubble gd-bubble-dark"><b className="code"><Count value={available} /></b> available in {code}</span>}
         <HomeGodown code={code} boxes={Math.min(16, Math.ceil((available ?? 0) / 15))} />
         <span className="gd-name">{homeName}</span>
       </Link>
