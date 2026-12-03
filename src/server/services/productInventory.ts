@@ -2,6 +2,7 @@ import mongoose, { Types } from "mongoose";
 import { cache } from "react";
 import { z } from "zod";
 import { AppError } from "@/lib/api";
+import { binLookupCode } from "@/lib/validation/inventory";
 import { isReprintable, MAX_REPRINT_LABELS, REPRINTABLE_STATUSES } from "@/lib/pieceLabels";
 import { isOwnerAdmin } from "@/lib/rbac/permissions";
 import { Bin } from "@/models/Bin";
@@ -165,7 +166,7 @@ export const PIECES_PER_PAGE = 25;
 const pieceFilters = z.object({
   q: z.string().trim().toUpperCase().max(40).default(""),
   location: z.string().regex(/^[a-f0-9]{24}$/i).optional().catch(undefined),
-  bin: z.string().trim().toUpperCase().max(20).default(""),
+  bin: binLookupCode,
   status: z.enum(ITEM_STATUSES).optional().catch(undefined),
   page: z.coerce.number().int().min(1).max(10_000).catch(1).default(1),
 });

@@ -39,7 +39,7 @@ export function StartCount({ locations, locationId }: { locations: LocationOptio
           <input name="sku" className="field code mt-1 uppercase" placeholder="All products" maxLength={40} />
         </label>
         <label className="text-sm font-semibold">Bin (optional)
-          <input name="binCode" className="field code mt-1 uppercase" placeholder="All bins" maxLength={20} />
+          <input name="binCode" className="field code mt-1 uppercase" placeholder="All bins" />
         </label>
         <button className="btn btn-primary" disabled={busy}>Start count</button>
       </div>

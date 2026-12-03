@@ -44,10 +44,12 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
   const [locationId, setLocationId] = useState(initialLocationId);
   const [bins, setBins] = useState<{ id: string; code: string }[]>([]);
   const [photoIds, setPhotoIds] = useState<string[]>([]);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [existing, setExisting] = useState(false);
   const [existingSku, setExistingSku] = useState("");
   const [result, setResult] = useState<ReceiptResult | null>(null);
   const [receipt, setReceipt] = useState<ReceiptSummary | null>(initialReceipt);
+  const activeReceipt = useRef<string | null>(initialReceipt?.receiptRef ?? null);
   const formRef = useRef<HTMLFormElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +68,11 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
 
   useEffect(() => {
     if (!locationId) return;
-    api<{ id: string; code: string }[]>(`/api/bins?locationId=${locationId}`).then(setBins).catch(() => setBins([]));
+    const controller = new AbortController();
+    api<{ id: string; code: string }[]>(`/api/bins?locationId=${locationId}`, { signal: controller.signal })
+      .then((options) => { if (!controller.signal.aborted) setBins(options); })
+      .catch(() => { if (!controller.signal.aborted) setBins([]); });
+    return () => controller.abort();
   }, [locationId]);
 
   function chooseVendor({ id, code, name }: VendorOption, created: boolean) {
@@ -79,7 +85,7 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || scanner.hasPending()) return;
+    if (busy || photoUploading || scanner.hasPending()) return;
     const form = e.currentTarget;
     const f = new FormData(form);
     const num = (k: string) => (f.get(k) === "" || f.get(k) === null ? null : Number(f.get(k)));
@@ -97,14 +103,18 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
           }),
         },
       });
+      activeReceipt.current = res.receiptRef;
       setResult(res);
       setReceipt(null);
       setReceiptParam(res.receiptRef);
       // Read the saved receipt back so the panel shows what was registered, not the cleared form.
       api<ReceiptSummary>(`/api/inventory/receipts/${encodeURIComponent(res.receiptRef)}`)
-        .then((saved) => { if (saved.receiptRef === res.receiptRef) setReceipt(saved); })
+        .then((saved) => {
+          if (activeReceipt.current === res.receiptRef && saved.receiptRef === res.receiptRef) setReceipt(saved);
+        })
         .catch(() => undefined)
         .finally(() => requestAnimationFrame(() => {
+          if (activeReceipt.current !== res.receiptRef) return;
           panelRef.current?.focus({ preventScroll: true });
           if (window.matchMedia("(max-width: 1023px)").matches) panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
         }));
@@ -120,6 +130,7 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
   }
 
   function receiveAnother() {
+    activeReceipt.current = null;
     setReceipt(null);
     setResult(null);
     setError(null);
@@ -143,7 +154,7 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
             setExisting(e.target.value === "existing");
             setExistingSku("");
             scanner.reset();
-          }} disabled={busy || scanner.pending > 0}>
+          }} disabled={busy || photoUploading || scanner.pending > 0}>
             <option value="new">New product</option>
             <option value="existing">Restock existing SKU</option>
           </select>
@@ -166,13 +177,16 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
           </div>
           <div>
             <label className="label" htmlFor="r-loc">Receive at</label>
-            <select id="r-loc" className="field" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
+            <select id="r-loc" className="field" value={locationId} onChange={(e) => {
+              setBins([]);
+              setLocationId(e.target.value);
+            }}>
               {locations.map((l) => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}
             </select>
           </div>
         </div>
 
-        {!existing && <PhotoPicker photoIds={photoIds} onChange={setPhotoIds} />}
+        {!existing && <PhotoPicker photoIds={photoIds} onChange={setPhotoIds} uploading={photoUploading} onUploadingChange={setPhotoUploading} disabled={busy} />}
 
         <div className="grid gap-4 sm:grid-cols-2">
           {existing ? <Field id="existingSku" label="Existing product SKU" placeholder="TB1000" required maxLength={40} mono
@@ -208,7 +222,7 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
           <textarea id="r-description" name="description" rows={2} className="field" />
         </div>
         {error && <Notice kind="err">{error}</Notice>}
-        <button type="submit" className="btn btn-gold w-full py-3" disabled={busy || !ready || !vendorId || scanner.pending > 0}>{busy ? "Receiving…" : "Receive & generate codes"}</button>
+        <button type="submit" className="btn btn-gold w-full py-3" disabled={busy || photoUploading || !ready || !vendorId || scanner.pending > 0}>{busy ? "Receiving…" : "Receive & generate codes"}</button>
       </form>
 
       <aside className={"rise rise-2 scroll-mt-6 " + (receipt || result ? "order-first lg:order-none" : "")}>
@@ -217,7 +231,7 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
         ) : result ? (
           <div ref={panelRef} tabIndex={-1} className="panel space-y-3 p-5 outline-none" data-testid="receipt-panel">
             <p className="font-semibold" role="status">Stock received · <span className="code">{result.receiptRef}</span></p>
-            <p className="text-sm text-ink-soft">SKU <span className="code">{result.sku}</span> · {result.codes.length} piece(s). Loading the receipt details…</p>
+            <p className="text-sm text-ink-soft">SKU <span className="code">{result.sku}</span> · {result.codes.length} piece(s). <Link className="underline" href={`/admin/inventory/receipts/${encodeURIComponent(result.receiptRef)}`}>Open receipt details</Link></p>
             {labelBatches(result.codes).map((batch) => (
               <Link key={batch.href} className="btn btn-primary min-h-11 w-full" href={batch.href} target="_blank">{batch.label}</Link>
             ))}

@@ -5,13 +5,17 @@ import { TRANSFER_REASON_DETAIL_MAX, TRANSFER_REASONS } from "@/lib/transferReas
 
 export const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Invalid id");
 const rupees = z.number().min(0).max(10_000_000);
+const MAX_BIN_PREFIX_LENGTH = 20;
 const binCode = z
   .string()
   .trim()
   .toUpperCase()
   .min(1)
-  .max(20)
+  .max(MAX_BIN_PREFIX_LENGTH)
   .refine(isCode39Safe, "Use A–Z, 0–9 and - only");
+
+// Grid codes append the rack and shelf to the prefix (up to "50-S20").
+export const binLookupCode = z.string().trim().toUpperCase().max(MAX_BIN_PREFIX_LENGTH + "50-S20".length).default("");
 
 export function normalizeVendorPhone(value: string): string {
   const phone = value.replace(/[\s().-]/g, "");

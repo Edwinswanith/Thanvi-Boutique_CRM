@@ -32,6 +32,15 @@ export class AppError extends Error {
   }
 }
 
+export async function readJson(request: Request): Promise<unknown> {
+  try {
+    return await request.json();
+  } catch (err) {
+    if (err instanceof SyntaxError) throw new AppError("Request body must contain valid JSON");
+    throw err;
+  }
+}
+
 export function handleError(err: unknown) {
   if (err instanceof AppError) return fail(err.message, err.status);
   if (err instanceof ZodError) {
@@ -40,6 +49,9 @@ export function handleError(err: unknown) {
     return fail(`${where}${first?.message ?? "Invalid input"}`, 422);
   }
   if (isDuplicateKeyError(err)) return fail("A record with this value already exists", 409);
+  if (err instanceof Error && err.name === "CastError" && "path" in err && err.path === "_id") {
+    return fail("Invalid identifier", 400);
+  }
   console.error("[api] unexpected error", err);
   return fail("Something went wrong. Please try again.", 500);
 }

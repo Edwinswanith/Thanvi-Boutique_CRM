@@ -2,7 +2,10 @@ import { z } from "zod";
 import { BILL_STATUSES, VENDOR_PAYMENT_MODES } from "@/lib/payables";
 import { objectId } from "./inventory";
 
-const rupees = z.number().positive("Enter an amount above zero").max(100_000_000);
+const rupees = z.number()
+  .min(0.01, "Enter an amount of at least one paisa")
+  .max(100_000_000)
+  .multipleOf(0.01, "Use up to two decimal places");
 const pastOrToday = z.coerce.date().refine((d) => d.getTime() <= Date.now() + 86_400_000, "The payment date can't be in the future");
 
 export const vendorPaymentSchema = z.object({

@@ -68,6 +68,7 @@ export function parsePaidEvent(payload: unknown): PaidEvent | null {
   if (p?.event !== "payment_link.paid") return null;
   const linkId = p.payload?.payment_link?.entity?.id;
   const payment = p.payload?.payment?.entity;
-  if (!linkId || !payment?.id || typeof payment.amount !== "number") return null;
+  if (typeof linkId !== "string" || !linkId || typeof payment?.id !== "string" || !payment.id ||
+    typeof payment.amount !== "number" || !Number.isSafeInteger(payment.amount) || payment.amount <= 0) return null;
   return { linkId, paymentId: payment.id, amountPaise: payment.amount };
 }

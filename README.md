@@ -233,13 +233,13 @@ npm run test:e2e       # Playwright
 
 ## Deployment
 
-Recommended: **Vercel + MongoDB Atlas**.
+Recommended: **Vercel + MongoDB Atlas**. The repo is ready for it (`vercel.json`, `.vercelignore`). **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** has the full steps; in short:
 
-1. Import the repository in Vercel.
-2. Add the environment variables from the table above, including `NEXT_PUBLIC_SITE_URL` set to the live domain.
-3. In Atlas, allow Vercel's egress (or `0.0.0.0/0` with a strong password) and enable backups.
-4. Run `npm run seed` once against the production database.
-5. Before launch: remove the demo sarees (`npm run seed:demo -- --remove`), fill in store details in `src/lib/seo/site.ts`, and submit `/sitemap.xml` to Google Search Console and Bing Webmaster Tools.
+1. Import the repository in Vercel. Build settings come from `vercel.json` (functions run in Mumbai, `bom1`; put the Atlas cluster in ap-south-1).
+2. Add `MONGODB_URI`, `MONGODB_DB`, `AUTH_SECRET` and `NEXT_PUBLIC_SITE_URL` (the live domain). Give preview deployments their own database.
+3. In Atlas, allow Vercel's traffic (`0.0.0.0/0` with a strong, database-scoped password) and turn on backups.
+4. From your computer, run `npm run seed:prod` once (reads `.env.production.local`), and again after releases that add migrations.
+5. Before launch: remove the demo sarees (`npm run seed:demo -- --remove`), fill in store details in `src/lib/seo/site.ts`, point the Razorpay webhook at `/api/webhooks/razorpay`, and submit `/sitemap.xml` to Google Search Console and Bing Webmaster Tools.
 
 ## Security
 

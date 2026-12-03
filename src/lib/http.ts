@@ -1,5 +1,12 @@
 import type { ApiEnvelope } from "./api";
 
+export class ApiRequestError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
 /** Client-side JSON helper for our API envelope. Throws a user-friendly Error on failure. */
 export async function api<T>(url: string, init?: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
   let res: Response;
@@ -11,9 +18,11 @@ export async function api<T>(url: string, init?: { method?: string; body?: unkno
       signal: init?.signal,
     });
   } catch {
-    throw new Error("Network error — check your connection and try again.");
+    throw new ApiRequestError("Network error — check your connection and try again.");
   }
   const json = (await res.json().catch(() => null)) as ApiEnvelope<T> | null;
-  if (!res.ok || !json?.success) throw new Error(json?.error ?? `Request failed (${res.status})`);
+  if (!res.ok || !json?.success) {
+    throw new ApiRequestError(json?.error ?? `Request failed (${res.status})`, res.ok ? undefined : res.status);
+  }
   return json.data as T;
 }

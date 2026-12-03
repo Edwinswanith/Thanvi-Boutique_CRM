@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState, type FormEvent } from "react";
-import { api } from "@/lib/http";
+import { api, ApiRequestError } from "@/lib/http";
 import { GST_STATES } from "@/lib/gst/states";
 import { formatINR } from "@/lib/money";
 import type { CheckoutQuote, CheckoutQuoteInput, CheckoutResult } from "@/lib/storefront/checkout";
@@ -50,7 +50,9 @@ export function CheckoutForm() {
       setResult(order);
       void refresh();
     } catch (error) {
-      setReview(null);
+      // An interrupted response can hide a committed order. Keep its reviewed
+      // total and retry the same ID so the server can recover the confirmation.
+      if (error instanceof ApiRequestError && error.status !== undefined && error.status < 500) setReview(null);
       setError(error instanceof Error ? error.message : "The order could not be placed.");
     } finally {
       setBusy(false);

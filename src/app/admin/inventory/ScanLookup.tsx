@@ -6,7 +6,8 @@ import { Notice } from "@/components/admin/ui";
 import { isScanTerminator } from "@/lib/barcodeScan";
 import { api } from "@/lib/http";
 import { formatINR } from "@/lib/money";
-import type { InventorySearchResult, ProductMatch, SearchPiece } from "@/server/services/inventorySearch";
+import type { InventorySearchResult, ProductMatch } from "@/server/services/inventorySearch";
+import type { ItemView } from "@/server/services/items";
 import { ProductResult } from "./SearchResults";
 
 const NOT_FOUND = "No matching product or piece found. Check the barcode, SKU or product name and try again.";
@@ -180,7 +181,7 @@ function ScanIcon() {
 }
 
 /** One physical piece and exactly where it is. Vendor is null when the role may not see vendors. */
-export function ItemCard({ item, productHref: parentHref = null, showHistory = true }: { item: SearchPiece; productHref?: string | null; showHistory?: boolean }) {
+export function ItemCard({ item, productHref: parentHref = null, showHistory = true }: { item: ItemView; productHref?: string | null; showHistory?: boolean }) {
   return (
     <article aria-label="Piece details" className="grid gap-5 rounded-lg border border-line bg-paper p-5 sm:grid-cols-[120px_1fr_auto]">
       <div className="aspect-[3/4] w-full overflow-hidden rounded bg-gold-wash">

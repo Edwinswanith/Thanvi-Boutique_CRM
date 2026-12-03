@@ -3,6 +3,10 @@ import { ONLINE_STOCK_CODE } from "@/lib/onlineOrders";
 import { Item } from "@/models/Item";
 import { Location } from "@/models/Location";
 
+export function activeShopChannel() {
+  return Location.findOne({ code: "WEB", type: "online", active: true }).select("gstin address city").lean();
+}
+
 /** Online and shop distribution share the physical pieces received into Godown 2. */
 export function onlineStockLocation(session?: ClientSession) {
   return Location.findOne({ code: ONLINE_STOCK_CODE, type: "godown", active: true })

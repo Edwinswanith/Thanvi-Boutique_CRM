@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Invoice } from "@/models/Invoice";
 import { Item } from "@/models/Item";
 import { Location } from "@/models/Location";
-import { verifyWebhookSignature, parsePaidEvent } from "@/server/payments/razorpay";
+import { TaxRule } from "@/models/TaxRule";
+import { createPaymentLink, verifyWebhookSignature, parsePaidEvent } from "@/server/payments/razorpay";
 import { createBinGrid } from "@/server/services/bins";
 import { applyRazorpayPayment, cancelInvoice, getInvoice, listInvoicePage, listInvoices } from "@/server/services/invoiceLifecycle";
 import { createInvoice, previewInvoice } from "@/server/services/invoices";
@@ -83,6 +84,18 @@ describe("billing", () => {
     expect(saved.totals!.cgst).toBe(0);
   });
 
+  it("explains a missing GST rule without changing stock or issuing a bill", async () => {
+    const { sh1Id, sales, silk } = await storeWithStock();
+    await TaxRule.updateMany({}, { $set: { active: false } });
+    const input = { locationId: sh1Id, lines: [{ code: silk.codes[0] }], payment: { mode: "cash" } };
+    const failure = { status: 422, message: expect.stringContaining("No GST rule covers HSN 5007") };
+
+    await expect(previewInvoice(sales, input)).rejects.toMatchObject(failure);
+    await expect(createInvoice(sales, input)).rejects.toMatchObject(failure);
+    expect(await Invoice.countDocuments()).toBe(0);
+    expect(await Item.findOne({ code: silk.codes[0] }).lean()).toMatchObject({ status: "available" });
+  });
+
   it("holds items for Razorpay, closes on a verified payment exactly once, and can cancel", async () => {
     const { sh1Id, sales, silk, kurti } = await storeWithStock();
     const inv = await createInvoice(sales, { locationId: sh1Id, lines: [{ code: silk.codes[0] }], payment: { mode: "razorpay" } });
@@ -156,5 +169,28 @@ describe("Razorpay webhook helpers", () => {
     expect(verifyWebhookSignature(body, "short", "whsec")).toBe(false);
     expect(parsePaidEvent(JSON.parse(body))).toEqual({ linkId: "plink_9", paymentId: "pay_9", amountPaise: 500 });
     expect(parsePaidEvent({ event: "payment.failed" })).toBeNull();
+    for (const amount of ["500", -500, 0.5]) {
+      expect(parsePaidEvent({ event: "payment_link.paid", payload: {
+        payment_link: { entity: { id: "plink_9" } }, payment: { entity: { id: "pay_9", amount } },
+      } })).toBeNull();
+    }
+  });
+
+  it("creates a payment link using the invoice reference and exact paise total", async () => {
+    vi.stubEnv("RAZORPAY_KEY_ID", "test-key-id");
+    vi.stubEnv("RAZORPAY_KEY_SECRET", "test-key-secret");
+    try {
+      const provider = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ id: "plink_qa", short_url: "https://payments.example.test/qa" }));
+      const result = await createPaymentLink({
+        amountPaise: 115000, invoiceNumber: "SH1-00001", description: "Shop invoice", customer: { name: "Test buyer", phone: "9000000000" },
+      }, provider);
+      expect(result).toEqual({ id: "plink_qa", shortUrl: "https://payments.example.test/qa" });
+      expect(provider).toHaveBeenCalledTimes(1);
+      const [, request] = provider.mock.calls[0];
+      expect(request?.method).toBe("POST");
+      expect(JSON.parse(String(request?.body))).toMatchObject({ currency: "INR", amount: 115000, reference_id: "SH1-00001" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

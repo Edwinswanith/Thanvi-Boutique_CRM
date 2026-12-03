@@ -27,9 +27,16 @@ export const SITE = {
   stores: [] as { name: string; street: string; city: string; postalCode: string; telephone: string }[],
 } as const;
 
-/** Public origin of the storefront, e.g. https://thanviboutique.com (no trailing slash). */
+/**
+ * Public origin of the storefront, e.g. https://thanviboutique.com (no trailing slash).
+ * NEXT_PUBLIC_SITE_URL wins. On Vercel without it, production uses the project's
+ * production domain and preview deployments use their own URL, so canonicals and the
+ * sitemap never point a preview at the live site (or at localhost). Server-only callers.
+ */
 export function siteUrl(): string {
-  const raw = process.env.NEXT_PUBLIC_SITE_URL?.trim() || "http://localhost:3000";
+  const vercelHost =
+    process.env.VERCEL_ENV === "production" ? process.env.VERCEL_PROJECT_PRODUCTION_URL : process.env.VERCEL_URL;
+  const raw = process.env.NEXT_PUBLIC_SITE_URL?.trim() || (vercelHost ? `https://${vercelHost}` : "http://localhost:3000");
   return raw.replace(/\/+$/, "");
 }
 

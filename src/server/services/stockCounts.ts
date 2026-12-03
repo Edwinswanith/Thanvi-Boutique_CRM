@@ -2,7 +2,7 @@ import mongoose, { type ClientSession, type Types } from "mongoose";
 import { z } from "zod";
 import { AppError } from "@/lib/api";
 import { BARCODE_LENGTH_LIMIT, isBarcodeText, normalizeBarcode } from "@/lib/barcodeScan";
-import { objectId } from "@/lib/validation/inventory";
+import { binLookupCode, objectId } from "@/lib/validation/inventory";
 import { Bin } from "@/models/Bin";
 import { Item, type ItemStatus } from "@/models/Item";
 import { Location } from "@/models/Location";
@@ -20,7 +20,7 @@ const RESTORABLE: ItemStatus[] = ON_HAND.filter((status) => status !== "reserved
 const startSchema = z.object({
   locationId: objectId,
   sku: z.string().trim().toUpperCase().max(40).default(""),
-  binCode: z.string().trim().toUpperCase().max(20).default(""),
+  binCode: binLookupCode,
 });
 const scanSchema = z.object({
   codes: z.array(z.string().trim().toUpperCase().min(1).max(40)).max(MAX_PIECES),

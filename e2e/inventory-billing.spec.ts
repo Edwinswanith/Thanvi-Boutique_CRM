@@ -135,6 +135,57 @@ test("receive → shelve → scan → transfer → bill → sold", async ({ page
   await expect(page.getByRole("list", { name: "Generated barcodes" })).toContainText(code.replace(/-001$/, "-003"));
 });
 
+test("receiving waits for the photo and keeps a cleared receipt closed", async ({ page }) => {
+  await signIn(page, "godownReceiving");
+  await page.goto("/admin/inventory/receive");
+  await page.getByLabel("Product name").fill("Photographed receiving fixture");
+  await page.getByLabel("Category").fill("Silk saree");
+  await page.getByLabel("HSN code").fill("5007");
+  await page.getByLabel("MRP per piece").fill("2500");
+  const submit = page.getByRole("button", { name: "Receive & generate codes" });
+
+  let releasePhoto = () => {};
+  const uploadGate = new Promise<void>((resolve) => { releasePhoto = resolve; });
+  await page.route("**/api/uploads", async (route) => {
+    await uploadGate;
+    await route.continue();
+  });
+  await page.locator('input[type="file"]').setInputFiles("seed-assets/demo-sarees/raga-silk-warm-blue.jpg");
+  try {
+    await expect(submit).toBeDisabled();
+  } finally {
+    releasePhoto();
+  }
+  const uploaded = page.getByRole("img", { name: "Product", exact: true });
+  await expect(uploaded).toBeVisible();
+  const photoId = (await uploaded.getAttribute("src"))?.split("/").at(-1);
+  expect(photoId).toMatch(/^[0-9a-f]{24}$/);
+  await expect(submit).toBeEnabled();
+
+  let releaseReceipt = () => {};
+  const receiptGate = new Promise<void>((resolve) => { releaseReceipt = resolve; });
+  await page.route("**/api/inventory/receipts/*", async (route) => {
+    await receiptGate;
+    await route.continue();
+  });
+  const readReceipt = page.waitForRequest("**/api/inventory/receipts/*");
+  await submit.click();
+  const request = await readReceipt;
+  const receivedDetails = page.waitForResponse(request.url());
+  try {
+    const saved = await page.request.get(request.url());
+    expect(saved.ok()).toBe(true);
+    expect((await saved.json()).data.product.photoId).toBe(photoId);
+    await page.getByRole("button", { name: "Receive another product" }).click();
+  } finally {
+    releaseReceipt();
+  }
+  await (await receivedDetails).finished();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(page.getByTestId("receipt-panel")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/admin\/inventory\/receive$/);
+});
+
 test("POS queues keyboard scans, keeps failures visible, and only sells at payment", async ({ page }) => {
   await signIn(page);
   const { location, receive, item } = await fixtureStock(page);

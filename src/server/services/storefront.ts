@@ -6,7 +6,7 @@ import { collectionLabel, isCollectionKey, type CollectionKey } from "@/lib/stor
 import { effectiveSeo } from "@/lib/storefront/listing";
 import { Product } from "@/models/Product";
 import { WebListing } from "@/models/WebListing";
-import { onlineAvailableCounts, onlineStockLocation } from "./onlineStock";
+import { activeShopChannel, onlineAvailableCounts, onlineStockLocation } from "./onlineStock";
 
 /**
  * Public, read-only storefront queries. Only `published` listings are ever
@@ -56,11 +56,12 @@ export const mediaUrl = (photoId: string) => `/api/media/${photoId}`;
 async function withPrices(listings: ListingLean[]): Promise<StoreProductDetail[]> {
   if (!listings.length) return [];
   const ids = listings.map((listing) => listing.productId);
-  const [products, location] = await Promise.all([
+  const [products, location, channel] = await Promise.all([
     Product.find({ _id: { $in: ids } }).select("mrp").lean<{ _id: Types.ObjectId; mrp: number }[]>(),
     onlineStockLocation(),
+    activeShopChannel(),
   ]);
-  const availability = location ? await onlineAvailableCounts(location._id, ids) : new Map<string, number>();
+  const availability = location && channel ? await onlineAvailableCounts(location._id, ids) : new Map<string, number>();
   const price = new Map(products.map((p) => [String(p._id), p.mrp]));
   return listings
     .filter((l) => price.has(String(l.productId)))

@@ -3,10 +3,9 @@ import { AppError } from "@/lib/api";
 import { calculateInvoice, GstError, stateFromGstin, supplyTypeFor } from "@/lib/gst/engine";
 import { GST_STATES } from "@/lib/gst/states";
 import { checkoutQuoteSchema, type CheckoutQuote, type CheckoutQuoteInput } from "@/lib/storefront/checkout";
-import { Location } from "@/models/Location";
 import { Product } from "@/models/Product";
 import { WebListing } from "@/models/WebListing";
-import { onlineAvailableCounts, onlineStockLocation } from "./onlineStock";
+import { activeShopChannel, onlineAvailableCounts, onlineStockLocation } from "./onlineStock";
 import { activeTaxRules, getInvoiceSettings } from "./taxSettings";
 
 export async function shopProducts(lines: CheckoutQuoteInput["lines"], session?: ClientSession) {
@@ -27,7 +26,7 @@ export async function shopTaxSettings() {
   const [invoice, rules, web] = await Promise.all([
     getInvoiceSettings(),
     activeTaxRules(),
-    Location.findOne({ code: "WEB", type: "online", active: true }).select("gstin address city").lean(),
+    activeShopChannel(),
   ]);
   if (!web) throw new AppError("Online stock is currently unavailable.", 409);
   const shipping = Number(process.env.SHOP_TEST_SHIPPING_PAISE ?? 0);

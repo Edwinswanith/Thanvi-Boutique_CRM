@@ -1,0 +1,23 @@
+# Keeps `vercel deploy` from the CLI uploading secrets, old app copies and test output.
+# (Git-based deploys only see committed files, so this matters for CLI deploys.)
+
+# Secrets and the .env.* preview/QA folders (old copies of the app). .env.example is safe.
+.env*
+!.env.example
+
+# Local builds and caches
+.next
+.next-dev
+node_modules
+*.tsbuildinfo
+coverage
+test-results
+playwright-report
+
+# Not needed at runtime
+tests
+e2e
+seed-assets
+scripts/performance
+scripts/demo-records.json
+.claude

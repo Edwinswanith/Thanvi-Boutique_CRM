@@ -81,6 +81,37 @@ it("clears the purchased MongoDB bag lines when a test order commits", async () 
   expect(await ShopCart.findById(cartId).lean()).toMatchObject({ lines: [{ slug, qty: 1 }] });
 });
 
+it("keeps additional units added to the bag after reviewing the order", async () => {
+  await stock(true);
+  const cartId = randomUUID();
+  const slug = "qa-saree";
+  const add = { action: "add", slug } as const;
+  await changeShopCart(cartId, add);
+  const input = request();
+  const quote = await quoteShopOrder(input);
+  await changeShopCart(cartId, add);
+
+  const order = await placeTestOrder({ ...input, expectedTotal: quote.total }, cartId);
+  expect(await ShopCart.findById(cartId).lean()).toMatchObject({ lines: [{ slug, qty: 1 }] });
+  expect((await changeShopCart(cartId, { action: "refresh" })).lines).toMatchObject([{ slug, qty: 1, availableQuantity: 1 }]);
+  expect(await placeTestOrder(input, cartId)).toEqual(order);
+  expect(await ShopCart.findById(cartId).lean()).toMatchObject({ lines: [{ slug, qty: 1 }] });
+  expect(await StockMovement.countDocuments({ reference: order.orderNumber, type: "reserve" })).toBe(1);
+});
+
+it("stops advertising buyable stock while the web channel is disabled", async () => {
+  await stock();
+  const input = request();
+  expect(await getPublishedBySlug("qa-saree")).toMatchObject({ availableQuantity: 1 });
+  await Location.updateOne({ code: "WEB" }, { $set: { active: false } });
+
+  expect(await getPublishedBySlug("qa-saree")).toMatchObject({ availableQuantity: 0 });
+  await expect(changeShopCart(randomUUID(), { action: "add", slug: "qa-saree" })).rejects.toMatchObject({ status: 409 });
+  await expect(quoteShopOrder(input)).rejects.toMatchObject({ status: 409 });
+  await expect(placeTestOrder(input)).rejects.toMatchObject({ status: 409 });
+  expect(await Item.countDocuments({ status: "available" })).toBe(2);
+});
+
 it.each([["dummy", "test_paid"], ["cod", "pending"]] as const)("saves a %s order and reserves one Godown 2 piece", async (method, status) => {
   await stock();
   const input = request(method);

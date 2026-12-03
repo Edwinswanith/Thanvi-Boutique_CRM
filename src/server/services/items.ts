@@ -7,7 +7,7 @@ import { Location } from "@/models/Location";
 import { Product } from "@/models/Product";
 import { StockMovement } from "@/models/StockMovement";
 import { Vendor } from "@/models/Vendor";
-import { canAccessLocation, type Actor } from "@/server/actor";
+import { can, canAccessLocation, type Actor } from "@/server/actor";
 import { assertBinAt } from "./bins";
 import { transitionItem } from "./stockLedger";
 
@@ -25,7 +25,7 @@ export interface ItemView {
   color: string;
   fabric: string;
   photoIds: string[];
-  vendor: { code: string; name: string };
+  vendor: { code: string; name: string } | null;
   location: { id: string; code: string; name: string; type: string };
   bin: { id: string; code: string; zone: string } | null;
   receiptRef: string;
@@ -61,11 +61,12 @@ export async function lookupItem(actor: Actor, rawCode: string): Promise<ItemVie
     const loc = await Location.findById(item.locationId).select("name").lean();
     throw new AppError(`${code} is at ${loc?.name ?? "another location"}, outside your locations`, 403);
   }
+  const showVendor = actor.role.confidential || can(actor, "vendors.view");
   const [{ locs, bins }, product, vendor] = await Promise.all([
     nameMaps([item.locationId], item.binId ? [item.binId] : []),
     Product.findById(item.productId)
       .select("name category hsn mrp color fabric photoIds" + (actor.role.confidential ? " costPrice" : "")).lean(),
-    Vendor.findById(item.vendorId, { code: 1, name: 1 }).lean(),
+    showVendor ? Vendor.findById(item.vendorId, { code: 1, name: 1 }).lean() : null,
   ]);
   const loc = locs.get(String(item.locationId));
   const bin = item.binId ? bins.get(String(item.binId)) : null;
@@ -83,7 +84,7 @@ export async function lookupItem(actor: Actor, rawCode: string): Promise<ItemVie
     color: product?.color ?? "",
     fabric: product?.fabric ?? "",
     photoIds: product?.photoIds ?? [],
-    vendor: { code: vendor?.code ?? "", name: vendor?.name ?? "" },
+    vendor: showVendor ? { code: vendor?.code ?? "", name: vendor?.name ?? "" } : null,
     location: { id: String(item.locationId), code: loc?.code ?? "", name: loc?.name ?? "", type: loc?.type ?? "" },
     bin: bin ? { id: String(bin._id), code: bin.code, zone: bin.zone ?? "" } : null,
     receiptRef: item.receiptRef ?? "",
@@ -92,8 +93,8 @@ export async function lookupItem(actor: Actor, rawCode: string): Promise<ItemVie
 }
 
 export async function itemHistory(actor: Actor, code: string): Promise<MovementView[]> {
-  await lookupItem(actor, code); // enforces access
-  const rows = await StockMovement.find({ code: code.toUpperCase() }).sort({ createdAt: 1 }).lean();
+  const item = await lookupItem(actor, code); // enforces access
+  const rows = await StockMovement.find({ code: item.code }).sort({ createdAt: 1 }).lean();
   const { locs, bins } = await nameMaps(
     rows.flatMap((r) => [r.fromLocationId, r.toLocationId]).filter(Boolean),
     rows.flatMap((r) => [r.fromBinId, r.toBinId]).filter(Boolean),

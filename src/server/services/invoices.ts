@@ -1,7 +1,7 @@
 import mongoose, { Types } from "mongoose";
 import { AppError } from "@/lib/api";
 import { BILL_TOTAL_CHANGED, toEngineDiscount } from "@/lib/gst/billing";
-import { calculateInvoice, stateFromGstin, supplyTypeFor, type InvoiceCalc } from "@/lib/gst/engine";
+import { calculateInvoice, GstError, stateFromGstin, supplyTypeFor, type InvoiceCalc } from "@/lib/gst/engine";
 import { createInvoiceSchema, type CreateInvoiceInput } from "@/lib/validation/billing";
 import { Invoice, type InvoiceStatus } from "@/models/Invoice";
 import { Item } from "@/models/Item";
@@ -62,12 +62,18 @@ export async function prepareInvoice(actor: Actor, data: CreateInvoiceInput): Pr
     const p = products.get(String(byCode.get(l.code)!.productId))!;
     return { key: l.code, hsn: p.hsn, mrp: p.mrp, discount: toEngineDiscount(l.discount) };
   });
-  const calc = calculateInvoice(lines, rules, {
-    pricesIncludeTax: settings.pricesIncludeTax,
-    roundToRupee: settings.roundToRupee,
-    supplyType,
-    billDiscount: toEngineDiscount(data.billDiscount),
-  });
+  let calc: InvoiceCalc;
+  try {
+    calc = calculateInvoice(lines, rules, {
+      pricesIncludeTax: settings.pricesIncludeTax,
+      roundToRupee: settings.roundToRupee,
+      supplyType,
+      billDiscount: toEngineDiscount(data.billDiscount),
+    });
+  } catch (error) {
+    if (error instanceof GstError) throw new AppError(error.message, 422);
+    throw error;
+  }
   const { pricesIncludeTax: _a, roundToRupee: _b, ...rest } = settings;
   void _a;
   void _b;

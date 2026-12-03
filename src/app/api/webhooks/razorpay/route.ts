@@ -13,8 +13,14 @@ export async function POST(req: NextRequest): Promise<Response> {
   if (!verifyWebhookSignature(raw, req.headers.get("x-razorpay-signature"), process.env.RAZORPAY_WEBHOOK_SECRET)) {
     return fail("Invalid signature", 401);
   }
+  let payload: unknown;
   try {
-    const event = parsePaidEvent(JSON.parse(raw));
+    payload = JSON.parse(raw);
+  } catch {
+    return fail("Invalid webhook JSON", 422);
+  }
+  try {
+    const event = parsePaidEvent(payload);
     if (!event) return ok({ ignored: true });
     await connectDb();
     return ok({ result: await applyRazorpayPayment(event) });

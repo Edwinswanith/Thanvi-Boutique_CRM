@@ -83,10 +83,16 @@ export async function placeTestOrder(input: unknown, cartId?: string): Promise<C
         paymentMethod: data.paymentMethod, paymentStatus: data.paymentMethod === "dummy" ? "test_paid" : "pending",
       }], { session });
       if (cartId) {
-        const purchased = { slug: { $in: data.lines.map((line) => line.slug) } };
-        await ShopCart.updateOne({ _id: cartId, lines: { $elemMatch: purchased } }, {
-          $pull: { lines: purchased }, $inc: { revision: 1 },
-        }, { session });
+        const purchased = new Map(data.lines.map(({ slug, quantity }) => [slug, quantity]));
+        const cart = await ShopCart.findOne({ _id: cartId, "lines.slug": { $in: [...purchased.keys()] } })
+          .select("lines").session(session).lean();
+        if (cart) {
+          const remaining = cart.lines.flatMap(({ slug, title, qty }) => {
+            const quantity = qty - (purchased.get(slug) ?? 0);
+            return quantity > 0 ? [{ slug, title, qty: quantity }] : [];
+          });
+          await ShopCart.updateOne({ _id: cartId }, { $set: { lines: remaining }, $inc: { revision: 1 } }, { session });
+        }
       }
       return resultFor(order);
     });

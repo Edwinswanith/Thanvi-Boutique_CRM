@@ -1,9 +1,11 @@
 "use client";
 
 import { useRef, useState, type DragEvent } from "react";
+import { shrinkPhoto, UPLOAD_SAFE_BYTES } from "@/lib/shrinkPhoto";
 
 const TYPES = ["image/jpeg", "image/png", "image/webp"];
-const MAX_BYTES = 5 * 1024 * 1024;
+/** Raw files above this are refused outright; anything above UPLOAD_SAFE_BYTES is shrunk in the browser first. */
+const MAX_RAW_BYTES = 40 * 1024 * 1024;
 
 interface Upload {
   key: string;
@@ -42,7 +44,7 @@ function uploadOne(file: File, onProgress: (p: number) => void): Promise<string>
 
 function precheck(file: File): string | null {
   if (!TYPES.includes(file.type)) return "Use JPEG, PNG or WebP";
-  if (file.size > MAX_BYTES) return "Larger than 5 MB";
+  if (file.size > MAX_RAW_BYTES) return "Larger than 40 MB";
   return null;
 }
 
@@ -70,7 +72,9 @@ export function PhotoManager({ photoIds, onChange, max, stockPhotoIds, disabled 
     for (const { file, key } of batch) {
       if (precheck(file)) continue;
       try {
-        const id = await uploadOne(file, (progress) => patch(key, { progress }));
+        const ready = await shrinkPhoto(file);
+        if (ready.size > UPLOAD_SAFE_BYTES) throw new Error("Too large to upload; save it smaller and try again");
+        const id = await uploadOne(ready, (progress) => patch(key, { progress }));
         onChange([...idsRef.current, id]);
         setUploads((u) => u.filter((x) => x.key !== key));
       } catch (e) {
@@ -145,7 +149,7 @@ export function PhotoManager({ photoIds, onChange, max, stockPhotoIds, disabled 
         )}
       </ul>
       <p className="mt-3 text-xs text-ink-soft">
-        {photoIds.length} of {max} photos · the first photo is the cover · drag to reorder · JPEG, PNG or WebP up to 5 MB · portrait (3:4) looks best
+        {photoIds.length} of {max} photos · the first photo is the cover · drag to reorder · JPEG, PNG or WebP (large photos are shrunk automatically) · portrait (3:4) looks best
       </p>
       {unusedStock.length > 0 && !disabled && room > 0 && (
         <div className="mt-4 rounded-md border border-line bg-ivory/60 p-3">

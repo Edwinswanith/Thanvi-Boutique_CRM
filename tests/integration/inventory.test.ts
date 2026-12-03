@@ -8,6 +8,7 @@ import { Transfer } from "@/models/Transfer";
 import type { Actor } from "@/server/actor";
 import { createBin, createBinGrid, listBins } from "@/server/services/bins";
 import { itemHistory, lookupItem, moveItemToBin } from "@/server/services/items";
+import { listProductPieces } from "@/server/services/productInventory";
 import { receiveStock } from "@/server/services/receiving";
 import { listProductPage, listProducts, stockSummary } from "@/server/services/stock";
 import { approveStockCount, getStockCount, saveStockCount, startStockCount, validateStockCountScan } from "@/server/services/stockCounts";
@@ -153,13 +154,14 @@ describe("stock counts", () => {
 });
 
 describe("scan lookup", () => {
-  it("shows where a piece is, hides cost from non-confidential roles, and blocks other stores", async () => {
-    const { owner, godown, manager, bins } = await scenario();
+  it("shows where a piece is, scopes cost and vendor details, and blocks other stores", async () => {
+    const { owner, godown, manager, bins, vendor } = await scenario();
     const asOwner = await lookupItem(owner, "tb1000-002");
     expect(asOwner.location.code).toBe("GD1");
     expect(asOwner.bin?.code).toBe(bins[0].code);
     expect(asOwner.costPrice).toBe(620_000);
-    expect((await lookupItem(godown, "TB1000-002")).costPrice).toBeNull();
+    expect(asOwner.vendor).toMatchObject({ code: vendor.code, name: vendor.name });
+    expect(await lookupItem(godown, "TB1000-002")).toMatchObject({ costPrice: null, vendor: null });
     await expect(lookupItem(manager, "TB1000-002")).rejects.toThrow("outside your locations");
     await expect(lookupItem(owner, "NOPE-1")).rejects.toThrow("No piece");
   });
@@ -168,7 +170,7 @@ describe("scan lookup", () => {
     const { godown, bins } = await scenario();
     const moved = await moveItemToBin(godown, "TB1000-001", { binId: bins[3].id });
     expect(moved.bin?.code).toBe(bins[3].code);
-    const history = await itemHistory(godown, "TB1000-001");
+    const history = await itemHistory(godown, " tb1000-001 ");
     expect(history.map((h) => h.type)).toEqual(["receive", "move_bin"]);
     expect(history[1].to).toContain(bins[3].code);
   });
@@ -182,6 +184,20 @@ describe("scan lookup", () => {
     const [product] = await listProducts(owner, "kanchi");
     expect(product).toMatchObject({ sku: "TB1000", available: 3, total: 3, costPrice: 620_000 });
     expect((await listProducts(godown))[0].costPrice).toBeNull();
+  });
+
+  it("opens a count and filters product pieces in a bin made with the longest grid prefix", async () => {
+    const { godown, gd1, receipt } = await scenario();
+    const prefix = "A".repeat(20);
+    await createBinGrid(godown, { locationId: gd1, prefix, racks: 1, shelves: 1 });
+    const code = `${prefix}1-S1`;
+    const bin = (await listBins(godown, gd1)).find((row) => row.code === code)!;
+    await moveItemToBin(godown, receipt.codes[0], { binId: bin.id });
+
+    await expect(startStockCount(godown, { locationId: gd1, binCode: code })).resolves.toMatchObject({ binCode: code, expected: 1 });
+    const pieces = await listProductPieces(godown, receipt.productId, { bin: code, location: gd1 });
+    expect(pieces.rows).toMatchObject([{ code: receipt.codes[0], bin: code }]);
+    expect(pieces.total).toBe(1);
   });
 });
 

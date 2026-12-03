@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Thanvi Boutique operations platform: a saree retailer's inventory, godown→store transfers, GST POS billing, vendor payables, owner analytics and a public storefront, in one Next.js 15 (App Router) + TypeScript + MongoDB (Mongoose 9) + Tailwind v4 app.
 
-**Load the `thanvi-boutique` project skill (`.claude/skills/thanvi-boutique/SKILL.md`) for any work here.** It has the full domain rules, building blocks to reuse, UI/brand tokens and gotchas. This file summarises; the skill and `docs/ARCHITECTURE.md` / `docs/REQUIREMENTS.md` are the detail. `docs/SIMPLIFIED_CRM_BLUEPRINT.md` is the role → Home/sidebar/workspace design; `docs/LOCAL_TEST_GUIDE.md` is the manual delivery-to-sale walkthrough.
+**Load the `thanvi-boutique` project skill (`.claude/skills/thanvi-boutique/SKILL.md`) for any work here.** It has the full domain rules, building blocks to reuse, UI/brand tokens and gotchas. This file summarises; the skill and `docs/ARCHITECTURE.md` / `docs/REQUIREMENTS.md` are the detail. `docs/SIMPLIFIED_CRM_BLUEPRINT.md` is the role → Home/sidebar/workspace design; `docs/LOCAL_TEST_GUIDE.md` is the manual delivery-to-sale walkthrough; `docs/DEPLOYMENT.md` is the Vercel + Atlas setup (`vercel.json`, `.vercelignore`, `npm run seed:prod`; uploads must stay under Vercel's 4.5 MB body cap, so photo pickers call `shrinkPhoto()`).
 
 ## Commands
 
@@ -26,6 +26,7 @@ Windows: the `&` in the folder path breaks every `node_modules/.bin` shim, so `n
 ```bash
 node node_modules/vitest/vitest.mjs run                        # npm test
 node node_modules/next/dist/bin/next dev                       # npm run dev
+node node_modules/next/dist/bin/next build                     # npm run build
 node node_modules/typescript/bin/tsc --noEmit                  # npm run typecheck
 node node_modules/eslint/bin/eslint.js                         # npm run lint
 node node_modules/@playwright/test/cli.js test                 # npm run test:e2e
@@ -60,7 +61,7 @@ Request flow: `src/app/api/**/route.ts` (thin) → `withGuard('<module>.<action>
 ## Invariants (never break)
 
 - **Stock is item-level**: one `items` doc per physical piece; counts are derived from `locationId + status`, never stored.
-- **Status changes go through `transitionItem()`** (`src/server/services/stockLedger.ts`): conditional `updateOne({ _id, status: expected })` + `stockMovements` row, inside `session.withTransaction`, plus an audit row. Abort if nothing matched.
+- **Status changes go through `transitionItem()` / `transitionItems()`** (`src/server/services/stockLedger.ts`; both take the caller's `ClientSession`): conditional `updateOne({ _id, status: expected })` + `stockMovements` row, inside `session.withTransaction`, plus an audit row. Abort if nothing matched.
 - **Generated numbers** (SKU, vendor, transfer, `invoice:<STORE>`) only via `nextCode(key)` (`src/server/services/numberSeries.ts`). Item code = `<SKU>-<NNN>`, Code 39-safe uppercase (`isCode39Safe()`).
 - **Money is integer paise** (`src/lib/money.ts`). GST comes from configurable `taxRules`, never hardcoded.
 - **Invoices are immutable**; Razorpay invoices stay `open` (items `reserved`) until the HMAC-verified, idempotent webhook at `/api/webhooks/razorpay`.

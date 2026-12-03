@@ -73,6 +73,19 @@ describe("vendor bills", () => {
     await expect(recordPayment(owner, bill.id, { amount: 10, mode: "cash", paidAt: tomorrow })).rejects.toThrow("future");
     await expect(getBill(owner, "0".repeat(24))).rejects.toThrow("not found");
   });
+
+  it("rejects fractional paise without changing the bill or its payments", async () => {
+    const { owner, weaver, receive } = await setup();
+    await receive(weaver.id, 1_000, 1);
+    const [bill] = await listBills(owner);
+
+    await expect(recordPayment(owner, bill.id, { amount: 0.001, mode: "cash" })).rejects.toThrow("at least one paisa");
+    await expect(updateBill(owner, bill.id, { amount: 1.005 })).rejects.toThrow("two decimal places");
+    expect(await getBill(owner, bill.id)).toMatchObject({ amount: 100_000, paid: 0, payments: [] });
+
+    const updated = await recordPayment(owner, bill.id, { amount: 0.01, mode: "cash" });
+    expect(updated).toMatchObject({ paid: 1, pending: 99_999, payments: [{ amount: 1 }] });
+  });
 });
 
 describe("vendor dues", () => {

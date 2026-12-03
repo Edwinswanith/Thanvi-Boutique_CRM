@@ -26,8 +26,6 @@ const searchInput = z.object({
   page: z.coerce.number().int().min(1).max(1_000).catch(1).default(1),
 });
 
-export type SearchPiece = Omit<ItemView, "vendor"> & { vendor: ItemView["vendor"] | null };
-
 export interface ProductMatch {
   id: string;
   sku: string;
@@ -43,7 +41,7 @@ export interface ProductMatch {
 export interface InventorySearchResult {
   query: string;
   /** Exact piece barcode at one of the actor's locations. */
-  piece: SearchPiece | null;
+  piece: ItemView | null;
   /** The barcode exists but the piece is not at the actor's locations (no location is revealed). */
   pieceOutsideScope: boolean;
   /** Exact SKU match the actor may open. */
@@ -53,17 +51,11 @@ export interface InventorySearchResult {
   canViewProducts: boolean;
 }
 
-/** Vendor names follow the vendor directory permission; cost is already stripped by `lookupItem`. */
-export function canSeeVendor(actor: Actor) {
-  return actor.role.confidential || can(actor, "vendors.view");
-}
-
-async function findPiece(actor: Actor, query: string): Promise<{ piece: SearchPiece | null; outside: boolean }> {
+async function findPiece(actor: Actor, query: string): Promise<{ piece: ItemView | null; outside: boolean }> {
   const code = normalizeBarcode(query);
   if (!isBarcodeText(code)) return { piece: null, outside: false };
   try {
-    const item = await lookupItem(actor, code);
-    return { piece: { ...item, vendor: canSeeVendor(actor) ? item.vendor : null }, outside: false };
+    return { piece: await lookupItem(actor, code), outside: false };
   } catch (error) {
     if (error instanceof AppError && error.status === 403) return { piece: null, outside: true };
     if (error instanceof AppError && error.status === 404) return { piece: null, outside: false };
