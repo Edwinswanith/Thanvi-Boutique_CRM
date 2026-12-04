@@ -5,14 +5,17 @@ interface BarcodeProps {
   value: string;
   height?: number;
   className?: string;
+  labelBars?: boolean;
 }
 
 /** Renders a Code 39 barcode as inline SVG. Input is validated against the Code 39 charset first. */
-export function Barcode({ value, height = 12, className }: BarcodeProps) {
+export function Barcode({ value, height = 12, className, labelBars = false }: BarcodeProps) {
   let svg: string | undefined;
   if (value && isCode39Safe(value)) {
     try {
-      svg = toSVG({ bcid: "code39", text: value, height, includetext: true, textxalign: "center", textsize: 9, scale: 2 });
+      svg = toSVG({ bcid: "code39", text: value, height, includetext: !labelBars, textxalign: "center", textsize: 9, scale: 2 });
+      // The label sets bar height independently of width and prints the readable code below it.
+      if (labelBars) svg = svg.replace("<svg ", '<svg preserveAspectRatio="none" ');
     } catch {
       svg = undefined;
     }

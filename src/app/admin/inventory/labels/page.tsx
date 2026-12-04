@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Forbidden } from "@/components/admin/PageHeader";
 import { Barcode } from "@/components/Barcode";
 import { LABELS_PER_SHEET } from "@/lib/code39";
+import { needsLabelReview } from "@/lib/skuNumbering";
 import { formatINR } from "@/lib/money";
 import { pageActor } from "@/server/page";
 import { printableLabels } from "@/server/services/labelReprints";
@@ -28,6 +29,9 @@ export default async function LabelsPage({ searchParams }: { searchParams: Promi
         </div>
         <PrintButton />
       </div>
+      {items.some(item => needsLabelReview(item.code)) && <p className="no-print mb-4 rounded-md border border-line bg-gold-wash px-3 py-2 text-sm">
+        Some barcodes may print too narrowly on 50 × 25 mm labels. Check a sample with your scanner before printing the batch.
+      </p>}
       <div className="label-sheet grid grid-cols-[repeat(auto-fill,minmax(50mm,1fr))] gap-3">
         {items.map((it) => (
           <div key={it.code} className="flex h-[25mm] w-[50mm] flex-col justify-between overflow-hidden border border-line bg-white px-[2mm] py-[1.5mm] text-ink break-inside-avoid">
@@ -36,7 +40,10 @@ export default async function LabelsPage({ searchParams }: { searchParams: Promi
               <span className="code font-semibold">{formatINR(it.mrp)}</span>
             </div>
             <p className="truncate text-[6pt] leading-tight">{it.name}</p>
-            <Barcode value={it.code} height={6} className="[&_svg]:h-[12mm] [&_svg]:w-full" />
+            <div className="min-w-0 space-y-0.5">
+              <Barcode value={it.code} height={6} labelBars className="mx-[1mm] [&_svg]:block [&_svg]:h-[9mm] [&_svg]:w-full" />
+              <p className="code whitespace-pre-wrap text-center text-[6pt] leading-tight [overflow-wrap:anywhere]">{it.code}</p>
+            </div>
           </div>
         ))}
       </div>

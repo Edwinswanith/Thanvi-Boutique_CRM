@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { isCode39Safe } from "@/lib/code39";
 import { LOCATION_TYPES } from "@/models/Location";
+import { MAX_NUMBER_SEQUENCE } from "@/lib/skuNumbering";
+import { numberingPolicySchema } from "./skuNumbering";
 
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Invalid id");
 const upperCode = (max: number) =>
@@ -75,6 +77,8 @@ export const numberSeriesUpdateSchema = z.object({
   prefix: upperCode(10),
   next: z.number().int().min(0).max(999_999_999),
   padding: z.number().int().min(1).max(10),
+  expectedNext: z.number().int().min(0).max(MAX_NUMBER_SEQUENCE + 1).optional(),
+  inventoryNumbering: numberingPolicySchema.optional(),
 });
 
 export type LocationCreate = z.infer<typeof locationCreateSchema>;

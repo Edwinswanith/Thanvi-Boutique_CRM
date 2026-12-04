@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/admin/Modal";
 import { Notice } from "@/components/admin/ui";
 import { api } from "@/lib/http";
+import { labelBatches } from "@/lib/receiptLabels";
 import type { ReprintPlan } from "@/server/services/labelReprints";
 
 type Request = { source: "piece" | "selection"; codes: string[] } | { source: "receipt"; receiptRef: string };
@@ -16,7 +17,7 @@ const labels = (n: number) => `${n} barcode ${n === 1 ? "label" : "labels"}`;
  */
 export function ReprintDialog({ request, onClose }: { request: Request; onClose: () => void }) {
   const [plan, setPlan] = useState<ReprintPlan | null>(null);
-  const [sheet, setSheet] = useState<{ href: string; count: number } | null>(null);
+  const [sheet, setSheet] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
@@ -36,11 +37,11 @@ export function ReprintDialog({ request, onClose }: { request: Request; onClose:
     setBusy(true);
     setError(null);
     try {
-      const done = await api<{ codes: string[]; href: string }>("/api/inventory/labels/reprint", {
+      const done = await api<{ codes: string[] }>("/api/inventory/labels/reprint", {
         method: "POST",
         body: { codes: plan.printable, source: request.source, ...(plan.receiptRef ? { receiptRef: plan.receiptRef } : {}) },
       });
-      setSheet({ href: done.href, count: done.codes.length });
+      setSheet(done.codes);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not reprint");
     } finally {
@@ -78,13 +79,15 @@ export function ReprintDialog({ request, onClose }: { request: Request; onClose:
           </>
         )}
         {sheet && (
-          <Notice kind="ok">Reprint recorded. Open the print sheet to print {labels(sheet.count)}.</Notice>
+          <Notice kind="ok">Reprint recorded. {labels(sheet.length)} ready to print.</Notice>
         )}
         {error && <Notice kind="err">{error}</Notice>}
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className="btn btn-ghost min-h-11" disabled={busy} onClick={onClose}>{sheet ? "Close" : "Cancel"}</button>
           {sheet ? (
-            <a className="btn btn-primary min-h-11" href={sheet.href} target="_blank" rel="noopener">Open print sheet</a>
+            labelBatches(sheet).map(batch => <a key={batch.href} className="btn btn-primary min-h-11" href={batch.href} target="_blank" rel="noopener">
+              {batch.codes.length === sheet.length ? "Open print sheet" : batch.label}
+            </a>)
           ) : (
             <button type="button" className="btn btn-primary min-h-11" disabled={busy || !plan?.printable.length} onClick={() => void confirm()}>
               {plan?.printable.length ? `Reprint ${labels(plan.printable.length)}` : "Nothing to reprint"}

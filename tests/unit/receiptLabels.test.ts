@@ -17,4 +17,15 @@ describe("receipt label printing", () => {
     expect(batches.map((batch) => batch.label)).toEqual([`Print labels 1–${LABELS_PER_SHEET}`, `Print labels ${LABELS_PER_SHEET + 1}–500`]);
     expect(batches.flatMap((batch) => batch.codes)).toEqual(all);
   });
+
+  it("batches longer URL-encoded supplier codes without skipping any labels", () => {
+    const all = Array.from({ length: 300 }, (_, index) => `SUP${"/%".repeat(17)}${String(index).padStart(3, "0")}`);
+    const batches = labelBatches(all);
+    expect(batches.length).toBeGreaterThan(1);
+    expect(batches.flatMap(batch => batch.codes)).toEqual(all);
+    for (const batch of batches) {
+      expect(batch.href.length).toBeLessThan(7600);
+      expect(new URL(batch.href, "https://example.test").searchParams.get("codes")?.split(",")).toEqual(batch.codes);
+    }
+  });
 });

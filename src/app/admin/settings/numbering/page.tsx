@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Forbidden, PageHeader } from "@/components/admin/PageHeader";
+import { isOwnerAdmin } from "@/lib/rbac/permissions";
 import { can } from "@/server/actor";
 import { pageActor } from "@/server/page";
 import { listSeries } from "@/server/services/numberSeries";
@@ -16,9 +17,9 @@ export default async function NumberingPage() {
       <PageHeader
         eyebrow="Setup · Codes"
         title="SKU & numbering"
-        description="Choose the prefix and the number each series starts from. Every saree's barcode label uses Code 39, so prefixes are limited to barcode-safe characters."
+        description="Configure SKU and piece barcode formats, and manage the other numbering series."
       />
-      <NumberingManager initial={series} canEdit={can(actor, "system.numbering.edit")} />
+      <NumberingManager initial={series} canEdit={can(actor, "system.numbering.edit")} canManageBarcodePolicy={isOwnerAdmin(actor.role)} />
     </>
   );
 }

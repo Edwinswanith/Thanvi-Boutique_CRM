@@ -19,6 +19,7 @@ export interface ReceiptSummary {
   vendor: { code: string; name: string };
   location: { id: string; code: string; name: string };
   binCodes: string[];
+  supplierReference?: string;
   /** Piece codes created by this receipt, in order. */
   codes: string[];
 }
@@ -29,10 +30,10 @@ export async function getReceiptSummary(actor: Actor, input: string): Promise<Re
   const ref = receiptRef.parse(input);
   // The receive ledger rows are append-only, so they still describe the receipt after pieces move or sell.
   const rows = await StockMovement.find({ reference: ref, type: "receive" })
-    .select("itemId code toLocationId toBinId actorName createdAt").sort({ code: 1 }).lean();
+    .select("itemId code toLocationId toBinId actorName createdAt").sort({ _id: 1 }).lean();
   const first = rows[0];
   if (!first?.toLocationId || !canAccessLocation(actor, String(first.toLocationId))) throw new AppError("Receipt not found", 404);
-  const piece = await Item.findById(first.itemId).select("productId vendorId").lean();
+  const piece = await Item.findById(first.itemId).select("productId vendorId supplierReference").lean();
   if (!piece) throw new AppError("Receipt not found", 404);
   const binIds = [...new Set(rows.flatMap(({ toBinId }) => toBinId ? [String(toBinId)] : []))];
   const [product, vendor, location, bins, restock] = await Promise.all([
@@ -55,6 +56,7 @@ export async function getReceiptSummary(actor: Actor, input: string): Promise<Re
     vendor: { code: vendor?.code ?? "", name: vendor?.name ?? "Vendor unavailable" },
     location: { id: String(first.toLocationId), code: location?.code ?? "", name: location?.name ?? "" },
     binCodes: bins.map(({ code }) => code).sort(),
+    ...(piece.supplierReference ? { supplierReference: piece.supplierReference } : {}),
     codes: rows.map(({ code }) => code),
   };
 }

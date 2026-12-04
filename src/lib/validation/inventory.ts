@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isCode39Safe } from "@/lib/code39";
 import { MAX_TRANSFER_PIECES } from "@/lib/transferKind";
 import { TRANSFER_REASON_DETAIL_MAX, TRANSFER_REASONS } from "@/lib/transferReasons";
+import { receivingNumbering } from "./skuNumbering";
 
 export const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Invalid id");
 const rupees = z.number().min(0).max(10_000_000);
@@ -57,13 +58,19 @@ export const binGridSchema = z.object({
   zone: z.string().trim().max(40).default(""),
 });
 
-const receiptFields = z.object({
-  vendorId: objectId,
+export const numberingPreviewSchema = z.object({
   locationId: objectId,
+  quantity: z.number().int().min(1).max(500),
+  existingSku: z.string().trim().toUpperCase().min(1).max(40).refine(isCode39Safe, "Invalid SKU").optional(),
+  numbering: receivingNumbering.optional(),
+});
+
+const receiptFields = numberingPreviewSchema.omit({ existingSku: true }).extend({
+  vendorId: objectId,
   binId: objectId.nullable().default(null),
   costPrice: rupees.nullable().default(null),
-  quantity: z.number().int().min(1).max(500),
   description: z.string().trim().max(500).default(""),
+  supplierReference: z.string().trim().max(100).optional(),
 });
 
 export const receiveSchema = z.union([receiptFields.extend({

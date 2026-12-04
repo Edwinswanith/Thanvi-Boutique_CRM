@@ -15,6 +15,7 @@ import type { LocationOption } from "@/server/services/myLocations";
 import type { VendorOption } from "@/server/services/vendors";
 import { PhotoPicker } from "./PhotoPicker";
 import { ReceiptPanel } from "./ReceiptPanel";
+import { ReceiptNumbering, numberingDraft, receivingNumberingInput, type ReceivingOptions } from "./ReceiptNumbering";
 
 interface Props {
   vendors: VendorOption[];
@@ -25,6 +26,7 @@ interface Props {
   canViewProducts: boolean;
   /** Receipt named in ?receipt=, read from the saved records. */
   initialReceipt: ReceiptSummary | null;
+  numbering: ReceivingOptions;
 }
 
 function setReceiptParam(ref: string | null) {
@@ -36,7 +38,7 @@ function setReceiptParam(ref: string | null) {
 
 const CATEGORIES = ["Silk saree", "Cotton saree", "Fancy saree", "Designer saree", "Blouse", "Readymade", "Dress material", "Accessories"];
 
-export function ReceiveForm({ vendors: initialVendors, locations, initialLocationId, canAddVendor, showCost, canViewProducts, initialReceipt }: Props) {
+export function ReceiveForm({ vendors: initialVendors, locations, initialLocationId, canAddVendor, showCost, canViewProducts, initialReceipt, numbering }: Props) {
   const [vendors, setVendors] = useState(initialVendors);
   const [vendorId, setVendorId] = useState(initialVendors[0]?.id ?? "");
   const [addingVendor, setAddingVendor] = useState(false);
@@ -47,6 +49,8 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
   const [photoUploading, setPhotoUploading] = useState(false);
   const [existing, setExisting] = useState(false);
   const [existingSku, setExistingSku] = useState("");
+  const [quantity, setQuantity] = useState("1");
+  const [draft, setDraft] = useState(() => numberingDraft(numbering));
   const [result, setResult] = useState<ReceiptResult | null>(null);
   const [receipt, setReceipt] = useState<ReceiptSummary | null>(initialReceipt);
   const activeReceipt = useRef<string | null>(initialReceipt?.receiptRef ?? null);
@@ -97,6 +101,7 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
         body: {
           vendorId, locationId, binId: f.get("binId") || null,
           costPrice: showCost ? num("costPrice") : null, quantity: num("quantity"), description: f.get("description"),
+          numbering: receivingNumberingInput(draft, existing, numbering.piece), supplierReference: draft.supplierReference,
           ...(existing ? { existingSku: f.get("existingSku") } : {
             photoIds, name: f.get("name"), category: f.get("category"), hsn: f.get("hsn"),
             mrp: num("mrp"), color: f.get("color"), fabric: f.get("fabric"),
@@ -120,6 +125,8 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
         }));
       setPhotoIds([]);
       setExistingSku("");
+      setDraft(numberingDraft(numbering, existing));
+      setQuantity("1");
       scanner.reset();
       form.reset();
     } catch (err) {
@@ -151,7 +158,9 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
           <label className="label" htmlFor="receipt-product-type">Product type</label>
           <select id="receipt-product-type" className="field" value={existing ? "existing" : "new"} onChange={(e) => {
             if (scanner.hasPending()) return;
-            setExisting(e.target.value === "existing");
+            const restock = e.target.value === "existing";
+            setExisting(restock);
+            setDraft(numberingDraft(numbering, restock));
             setExistingSku("");
             scanner.reset();
           }} disabled={busy || photoUploading || scanner.pending > 0}>
@@ -202,13 +211,15 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
           <Field id="color" label="Colour" />
           <Field id="fabric" label="Fabric" />
           </>}
-          <Field id="quantity" label="Pieces received" type="number" min={1} max={500} defaultValue="1" required mono />
+          <Field id="quantity" label="Pieces received" type="number" min={1} max={500} value={quantity} onChange={event => setQuantity(event.target.value)} required mono />
           {showCost && <Field id="costPrice" label="Purchase price (₹) — confidential" type="number" min={0} step="0.01" mono />}
         </div>
         {existing && <details className="rounded-md border border-line p-3">
           <summary className="cursor-pointer text-sm font-semibold">Fill SKU from an existing piece tag</summary>
           <div className="mt-3"><ScanInput scanner={scanner} label="Find SKU" inputLabel="Existing piece barcode" /></div>
         </details>}
+        <ReceiptNumbering key={`${existing}:${result?.receiptRef ?? "new"}`} options={numbering} draft={draft} setDraft={setDraft}
+          locationId={locationId} quantity={Number(quantity)} existing={existing} existingSku={existingSku} disabled={busy} />
         <div>
           <label className="label" htmlFor="r-bin">Put away into bin</label>
           <select id="r-bin" name="binId" className="field code">
@@ -222,7 +233,7 @@ export function ReceiveForm({ vendors: initialVendors, locations, initialLocatio
           <textarea id="r-description" name="description" rows={2} className="field" />
         </div>
         {error && <Notice kind="err">{error}</Notice>}
-        <button type="submit" className="btn btn-gold w-full py-3" disabled={busy || photoUploading || !ready || !vendorId || scanner.pending > 0}>{busy ? "Receiving…" : "Receive & generate codes"}</button>
+        <button type="submit" className="btn btn-gold w-full py-3" disabled={busy || photoUploading || !ready || !vendorId || scanner.pending > 0 || (draft.method === "manual" && draft.codes.length !== Number(quantity))}>{busy ? "Receiving…" : draft.method === "manual" ? "Receive with these barcodes" : "Receive & generate codes"}</button>
       </form>
 
       <aside className={"rise rise-2 scroll-mt-6 " + (receipt || result ? "order-first lg:order-none" : "")}>

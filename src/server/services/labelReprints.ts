@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AppError } from "@/lib/api";
+import { labelBatches } from "@/lib/receiptLabels";
 import { isReprintable, MAX_REPRINT_LABELS, REPRINTABLE_STATUSES, reprintBlockReason } from "@/lib/pieceLabels";
 import { Item } from "@/models/Item";
 import { Location } from "@/models/Location";
@@ -89,7 +90,7 @@ export async function recordReprint(actor: Actor, input: unknown) {
     action: "labels.reprint", entity: "label", entityId: printable[0], reference: data.receiptRef ?? "",
     after: { source: data.source, count: printable.length, codes: printable, receiptRef: data.receiptRef ?? null },
   });
-  return { codes: printable, href: `/admin/inventory/labels?codes=${encodeURIComponent(printable.join(","))}` };
+  return { codes: printable, href: labelBatches(printable)[0].href };
 }
 
 /** Labels page: only reprintable pieces at the actor's locations are drawn. */

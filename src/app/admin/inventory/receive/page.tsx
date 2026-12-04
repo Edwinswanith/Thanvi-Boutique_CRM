@@ -3,6 +3,7 @@ import { Forbidden, PageHeader } from "@/components/admin/PageHeader";
 import { isOwnerAdmin } from "@/lib/rbac/permissions";
 import { can } from "@/server/actor";
 import { pageActor } from "@/server/page";
+import { getReceivingNumbering } from "@/server/services/inventoryNumbering";
 import { myLocations } from "@/server/services/myLocations";
 import { getReceiptSummary } from "@/server/services/receipts";
 import { listVendors } from "@/server/services/vendors";
@@ -18,9 +19,10 @@ export default async function ReceivePage({ searchParams }: { searchParams: Prom
     .sort((a, b) => Number(b.acceptsVendorStock) - Number(a.acceptsVendorStock));
   if (!locations.length) return <Forbidden />;
   const preferred = locations.find((location) => location.id === params.location)?.id ?? locations[0].id;
-  const [vendors, initialReceipt] = await Promise.all([
+  const [vendors, initialReceipt, numbering] = await Promise.all([
     listVendors(),
     params.receipt && can(actor, "inventory.view") ? getReceiptSummary(actor, params.receipt).catch(() => null) : null,
+    getReceivingNumbering(actor),
   ]);
   return (
     <>
@@ -33,6 +35,7 @@ export default async function ReceivePage({ searchParams }: { searchParams: Prom
         showCost={actor.role.confidential}
         canViewProducts={can(actor, "products.view")}
         initialReceipt={initialReceipt}
+        numbering={numbering}
       />
     </>
   );

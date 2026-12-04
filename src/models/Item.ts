@@ -26,6 +26,7 @@ const itemSchema = new Schema(
     status: { type: String, enum: ITEM_STATUSES, default: "available" },
     missingFrom: { type: String, enum: ITEM_STATUSES, default: null },
     receiptRef: { type: String, default: "" },
+    supplierReference: { type: String, trim: true },
     transferId: { type: Schema.Types.ObjectId, ref: "Transfer", default: null },
     invoiceId: { type: Schema.Types.ObjectId, ref: "Invoice", default: null },
     orderId: { type: String, ref: "Order", default: null },

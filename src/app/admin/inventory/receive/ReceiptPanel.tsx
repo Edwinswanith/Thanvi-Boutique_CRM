@@ -113,6 +113,7 @@ export const ReceiptPanel = forwardRef<HTMLDivElement, Props>(function ReceiptPa
 
         <dl>
           <Fact label="Vendor" value={receipt.vendor.name} />
+          {receipt.supplierReference && <Fact label="Supplier reference" value={receipt.supplierReference} />}
           <Fact label="Received at" value={receipt.location.name} />
           <Fact label="Storage bin" value={receipt.binCodes.length ? receipt.binCodes.join(", ") : "Not shelved yet"} />
           <Fact label="Received by" value={receipt.receivedBy} />

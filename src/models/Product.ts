@@ -1,9 +1,18 @@
 import { Schema, model, models, type InferSchemaType, type Model } from "mongoose";
+import { NUMBERING_SEPARATORS, PIECE_ORDERS } from "@/lib/skuNumbering";
+
+const pieceNumbering = new Schema({
+  order: { type: String, enum: PIECE_ORDERS, required: true },
+  separator: { type: String, enum: NUMBERING_SEPARATORS, required: true },
+  digits: { type: Number, required: true },
+  next: { type: Number, required: true },
+}, { _id: false });
 
 /** A design/SKU. Physical pieces of it are `Item` documents. Money is stored in paise. */
 const productSchema = new Schema(
   {
     sku: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    pieceNumbering: { type: pieceNumbering, default: undefined },
     name: { type: String, required: true, trim: true },
     category: { type: String, required: true, trim: true },
     hsn: { type: String, required: true, trim: true },
